@@ -6,8 +6,12 @@
   "packages": [
     "npm:pi-playwright",
     "npm:pi-orch-extension",
-    "npm:pi-hermes-memory"
+    "npm:pi-hermes-memory",
+    "npm:pi-annotate"
   ],
   "deviceId": "137fa83c-325e-4887-bd76-eda0fac28d68",
-  "hideThinkingBlock": false
+  "hideThinkingBlock": false,
+  "extensionChangelogVersions": {
+    "{\"source\":\"npm:pi-annotate\",\"scope\":\"user\"}": "0.5.2"
+  }
 }
