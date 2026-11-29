@@ -113,6 +113,7 @@ export async function runVisiblePiSubagentInCmux(
 	const promptFile = join(runDir, "prompt.md");
 	const resultFile = join(runDir, "result.md");
 	const statusFile = join(runDir, "status.json");
+	const exitCodeFile = join(runDir, "exit-code");
 	const wrappedPrompt = buildVisiblePiPrompt(request, resultFile);
 	await writeFile(promptFile, wrappedPrompt, "utf8");
 	await writeFile(statusFile, JSON.stringify({ status: "starting", role: request.role, label: request.label, startedAt }, null, 2), "utf8");
@@ -134,7 +135,7 @@ export async function runVisiblePiSubagentInCmux(
 	emitSubagentPanelEvent({ type: "run_start", id: panelRunId, role: request.role, label: request.label, at: Date.now() });
 	request.onStreamEvent?.({ role: request.role, type: "status", status: "starting" });
 	await writeFile(statusFile, JSON.stringify({ status: "running", role: request.role, label: request.label, surfaceRef, startedAt }, null, 2), "utf8");
-	await sendToSurface(workspaceRef, surfaceRef, buildPiCommand(request, promptFile));
+	await sendToSurface(workspaceRef, surfaceRef, buildPiCommand(request, promptFile, exitCodeFile));
 
 	const timeoutMs = getOrchSubagentTimeoutsForRole(request.configState.merged, request.role).promptMs + RESULT_GRACE_MS;
 	try {
@@ -198,7 +199,8 @@ function buildVisiblePiPrompt(request: RunVisiblePiSubagentRequest, resultFile: 
 	].join("\n");
 }
 
-function buildPiCommand(request: RunVisiblePiSubagentRequest, promptFile: string): string {
+/** Exported for tests. */
+export function buildPiCommand(request: RunVisiblePiSubagentRequest, promptFile: string, exitCodeFile: string): string {
 	const model = request.configState.merged.roles[request.role];
 	const args = [
 		"env",
@@ -219,7 +221,11 @@ function buildPiCommand(request: RunVisiblePiSubagentRequest, promptFile: string
 		args.push("--thinking", request.thinkingLevel);
 	}
 	args.push(`@${promptFile}`);
-	return `cd ${quoteForShell(request.cwd)} && ${args.map(quoteForShell).join(" ")}\n`;
+	// The pane shell writes pi's exit code once the command line ends, giving the poll loop a
+	// death signal: a dead sub-agent must fail fast instead of waiting out the full timeout
+	// with its pane open and the panel timer ticking. If a non-POSIX shell cannot write the
+	// marker, behavior degrades to the timeout fallback.
+	return `cd ${quoteForShell(request.cwd)} && ${args.map(quoteForShell).join(" ")}; printf '%s' "$?" > ${quoteForShell(exitCodeFile)}\n`;
 }
 
 function getVisiblePiTools(request: RunVisiblePiSubagentRequest): string[] {
@@ -522,8 +528,10 @@ function enqueueLayout<T>(layoutKey: string, task: () => Promise<T>): Promise<T>
 	return run;
 }
 
-async function waitForResultFile(
+/** Exported for tests. */
+export async function waitForResultFile(
 	resultFile: string,
+	exitCodeFile: string,
 	timeoutMs: number,
 	signal: AbortSignal | undefined,
 	onAbort: () => Promise<void>,
@@ -542,10 +550,29 @@ async function waitForResultFile(
 		} catch {
 			// Result file not written yet.
 		}
+		// The marker appears as soon as the pi command line ends. Seeing it without a result
+		// file means the sub-agent is dead; fail now instead of burning the timeout with the
+		// pane open and the panel timer ticking.
+		const exitCode = await readExitCodeMarker(exitCodeFile);
+		if (exitCode !== undefined) {
+			throw new Error(
+				`Visible CMUX Pi sub-agent exited (code ${exitCode}) without writing a result file.`,
+			);
+		}
 		await new Promise((resolve) => setTimeout(resolve, RESULT_POLL_INTERVAL_MS));
 	}
 	await onAbort().catch(() => {});
 	throw new Error(`Visible CMUX Pi sub-agent did not write result file within ${Math.round(timeoutMs / 1000)}s.`);
+}
+
+/** Reads the pane-written exit-code marker; undefined while the sub-agent command is still running. */
+async function readExitCodeMarker(exitCodeFile: string): Promise<string | undefined> {
+	try {
+		const code = (await readFile(exitCodeFile, "utf8")).trim();
+		return code.length > 0 ? code : "?";
+	} catch {
+		return undefined;
+	}
 }
 
 async function closeVisiblePiSurface(
