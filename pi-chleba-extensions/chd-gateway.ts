@@ -41,7 +41,7 @@
  * - CHD_GATEWAY_EFFORT_MODELS: force graded reasoning_effort ON; otherwise only glm-5.x ids
  *   get graded effort.
  * - CHD_GATEWAY_NON_VISION_MODELS: force vision OFF (checked first).
- * - CHD_GATEWAY_VISION_MODELS: force vision ON; otherwise only qwen3.8 and glm ids get vision.
+ * - CHD_GATEWAY_VISION_MODELS: force vision ON; otherwise only qwen3.8, qwen4, and glm ids get vision.
  *
  * Context windows: the gateway exposes no per-model metadata, so every discovered model is
  * registered with DEFAULT_CONTEXT_WINDOW unless its exact id is listed in CONTEXT_WINDOW_OVERRIDES.
@@ -60,7 +60,9 @@ const DEFAULT_CONTEXT_WINDOW = 128_000;
  */
 const CONTEXT_WINDOW_OVERRIDES: Record<string, number> = {
 	edge0_145b: 256_000,
-	"glm-5.3-flash": 256_000,
+	"glm-5.3-flash": 500_000,
+	"glm-5.3-flash-pro": 500_000,
+	"Qwen4-35B-A3B": 256_000,
 };
 
 /** Extra OAuthCredentials field carrying the gateway base URL (see loginChdGateway). */
@@ -226,8 +228,8 @@ function supportsGradedEffort(id: string): boolean {
 // Image-capable families known to work through the gateway. The gateway exposes no
 // per-model capability metadata, so anything not matched here is registered as text-only
 // and can be opted in with CHD_GATEWAY_VISION_MODELS.
-//   qwen3.8 | glm
-const VISION_MODEL_PATTERN = /qwen[-_.]?3[-._]?8|glm/i;
+//   qwen3.8 | qwen4 | glm
+const VISION_MODEL_PATTERN = /qwen[-_.]?3[-._]?8|qwen[-_.]?4|glm/i;
 
 function supportsVision(id: string): boolean {
 	const lower = id.toLowerCase();
