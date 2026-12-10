@@ -1,5 +1,12 @@
 export type { AuthProvider, McpFetch, UnauthorizedContext } from "./auth-provider.ts";
-export { McpClient, type McpClientOptions, type McpRequestOptions } from "./client.ts";
+export {
+	McpClient,
+	type McpClientOptions,
+	type McpExtensionResultHandler,
+	McpInitializeRejectedError,
+	type McpRequestOptions,
+	type McpSubscription,
+} from "./client.ts";
 export {
 	isMcpServerOverride,
 	type McpHttpServerConfig,
@@ -10,7 +17,7 @@ export {
 	type McpStdioServerConfig,
 	validateMcpServerConfig,
 } from "./config.ts";
-export { normalizeMcpInputSchema } from "./input-schema.ts";
+export { isMcpInputSchemaDeclarable, normalizeMcpInputSchema } from "./input-schema.ts";
 export { type McpModelContentOptions, toMcpModelContent } from "./model-content.ts";
 export { createMcpToolName, mcpNamespace, mcpServerSummary } from "./naming.ts";
 export {
@@ -52,7 +59,6 @@ export {
 	McpTimeoutError,
 	parseJsonRpcMessage,
 } from "./protocol/jsonrpc.ts";
-export { isStatelessRevisionError } from "./protocol/stateless.ts";
 export {
 	type CancelledNotification,
 	type ClientCapabilities,
@@ -73,6 +79,7 @@ export {
 	type ServerCapabilities,
 	STATELESS_PROTOCOL_VERSION,
 	SUPPORTED_PROTOCOL_VERSIONS,
+	type SubscriptionFilter,
 	type SupportedProtocolVersion,
 	type Tool,
 	type ToolAnnotations,

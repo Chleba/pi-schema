@@ -37,6 +37,7 @@ export interface Root {
 
 export interface ClientCapabilities {
 	experimental?: Record<string, unknown>;
+	extensions?: Record<string, Record<string, unknown>>;
 	roots?: { listChanged?: boolean };
 	sampling?: Record<string, unknown>;
 	elicitation?: Record<string, unknown>;
@@ -44,6 +45,7 @@ export interface ClientCapabilities {
 
 export interface ServerCapabilities {
 	experimental?: Record<string, unknown>;
+	extensions?: Record<string, Record<string, unknown>>;
 	logging?: Record<string, unknown>;
 	prompts?: { listChanged?: boolean };
 	resources?: { subscribe?: boolean; listChanged?: boolean };
@@ -70,6 +72,14 @@ export interface DiscoverResult {
 	capabilities: ServerCapabilities;
 	instructions?: string;
 	_meta?: Record<string, unknown>;
+}
+
+/** Notification types a `subscriptions/listen` stream delivers (MCP 2026-07-28). */
+export interface SubscriptionFilter {
+	toolsListChanged?: boolean;
+	promptsListChanged?: boolean;
+	resourcesListChanged?: boolean;
+	resourceSubscriptions?: string[];
 }
 
 /** A request the server needs answered before it can complete a request (MCP 2026-07-28). */
