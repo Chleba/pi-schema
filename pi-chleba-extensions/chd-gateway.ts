@@ -62,6 +62,8 @@ const CONTEXT_WINDOW_OVERRIDES: Record<string, number> = {
 	edge0_145b: 256_000,
 	"glm-5.3-flash": 500_000,
 	"glm-5.3-flash-pro": 500_000,
+	"glm-5.3-flash-verify": 500_000,
+	"glm-5.3-flash-think": 500_000,
 	"Qwen4-35B-A3B": 256_000,
 };
 
