@@ -22,17 +22,29 @@ import {
 	type P4Principal,
 	type PluginFacet,
 	sleep,
-	ThisDevice,
 	until,
 	withTicks,
 } from "@earendil-works/p4/v1";
+import { ThisDevice } from "@earendil-works/p4/v1/environments";
 import { OneThing, ServerRuntime } from "@earendil-works/p4/v1/server";
-import { ids } from "@earendil-works/p4/v1/testing";
-import { eventually, within } from "../../../test/until.ts";
-import environmentsServer from "../../environments/server.ts";
-import secretsServer from "../../secrets/server.ts";
-import { type KindServer, kindServer, type Person, refused } from "../../things/test/kind-server.ts";
-import { type McpServerId, McpServerKind, type McpStatus, type McpTransport } from "../contract.ts";
+import {
+	builtInPlugin,
+	ids,
+	type KindServer,
+	kindServer,
+	pluginFacet,
+	refused,
+	within,
+} from "@earendil-works/p4/v1/testing";
+import type { Person } from "../../../test/things/kind-server.ts";
+import { eventually } from "../../../test/until.ts";
+import {
+	type McpServerId,
+	McpServerKind,
+	type McpStatus,
+	type McpTransport,
+	type McpTransportInput,
+} from "../contract.ts";
 import { mcpPlugin } from "../plugin.ts";
 import mcpServer from "../server.ts";
 import { McpStore } from "../store.ts";
@@ -63,15 +75,20 @@ beforeEach(async () => {
 			host.serve(ServerRuntime, {
 				// The things plugin reads the machine, This device and the connection the data directory and home.
 				compose: () =>
-					({ machine: { user: "ann", hostname: "test" }, dataDir: dir, home }) as unknown as ServerRuntime,
+					({
+						machine: { user: "ann", hostname: "test" },
+						dataDir: dir,
+						stateDir: dir,
+						home,
+					}) as unknown as ServerRuntime,
 			}),
 		),
 	};
 	k = await kindServer({ name: mcpPlugin.name, root: ROOT, server: mcpServer }, McpServerKind, context, [
 		runtime,
 		// The store removes a replaced sign-in's secret (`sign-in.test.ts`).
-		{ name: "pi.secrets", facet: secretsServer },
-		{ name: "pi.environments", facet: environmentsServer },
+		await pluginFacet(builtInPlugin("secrets"), "server", context),
+		await pluginFacet(builtInPlugin("environments"), "server", context),
 	]);
 	http = await httpMcp();
 });
@@ -86,7 +103,7 @@ afterEach(async () => {
 });
 
 /** Makes an MCP server named "Fake" reached through `transport` in `where` (Pi by default), as `person`. */
-function makeAs(person: Person, transport: McpTransport, where = k.pi): Promise<McpServerId> {
+function makeAs(person: Person, transport: McpTransportInput, where = k.pi): Promise<McpServerId> {
 	// The make made a thing of the MCP server kind.
 	return k.things.make(
 		{
@@ -155,12 +172,12 @@ describe("connecting", () => {
 		});
 	});
 
-	it("starts a stdio server's program in its folder, else in This device's home", async () => {
+	it("starts a stdio server's program in its folder (placed: as This device spells it), else in its home", async () => {
 		const ann = await k.person("Ann");
 		const session = ids.session("s1");
 		const here = await k.workspace(session);
 		const agents: P4Principal = { kind: "worker", session };
-		const where = async (transport: McpTransport) => {
+		const where = async (transport: McpTransportInput) => {
 			const server = await makeAs(ann, transport, here);
 			return k.holding(agents, here, server, async (ref, ctx) => {
 				const use = withTicks(ref, "use")!;
@@ -171,9 +188,14 @@ describe("connecting", () => {
 		assert.deepEqual(await where(stdio()), { content: [{ type: "text", text: home }] }, "the home folder");
 		const folder = await realpath(tmpdir());
 		assert.deepEqual(
-			await where({ ...stdio(), folder: folder as FolderPath }),
+			await where({ ...stdio(), folder: `${folder}/./` }),
 			{ content: [{ type: "text", text: folder }] },
-			"its own folder",
+			"its own folder, as typed with a `.` and a trailing `/`: placed",
+		);
+		await assert.rejects(
+			makeAs(ann, { ...stdio(), folder: join(dir, "missing") }, here),
+			/can't be placed/,
+			"a missing folder refused",
 		);
 	});
 

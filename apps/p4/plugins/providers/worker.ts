@@ -6,8 +6,9 @@
 // models and thinking levels (`model-expansion.ts`).
 
 import { contribute, defineFacet, type Provider } from "@earendil-works/p4/v1";
-import { loadProvider, SessionSettings, thingHarness } from "@earendil-works/p4/v1/worker";
-import { BUILT_IN_MODEL_PROVIDERS, ModelProviderV1, type ProviderTypeId } from "./contract.ts";
+import { loadProvider } from "@earendil-works/p4/v1/worker";
+import { SessionSettings, thingHarness } from "@earendil-works/p4/v1/worker/harness";
+import { BUILT_IN_MODEL_PROVIDERS, ModelProviderV2, type ProviderTypeId } from "./contract.ts";
 import { ModelProviderCode, type ModelProviderRequests } from "./contract.worker.ts";
 import { BUILT_IN_PROVIDERS, providerTypeOf } from "./kinds.ts";
 import { modelMentionWorker } from "./model-expansion.ts";
@@ -29,7 +30,7 @@ export default defineFacet((host, self) => {
 	);
 	contribute(host, providersPlugin.id("worker"), (object) => {
 		const code = object.registry(ModelProviderCode);
-		// The models chosen: the registry the harness follows (base-internal; the sessions plugin contributes it).
+		// The models chosen: the harness's registry, which the sessions plugin contributes.
 		const settings = object.registry(SessionSettings);
 		const inUse = new ModelsInUse(
 			() => settings.value,
@@ -38,7 +39,7 @@ export default defineFacet((host, self) => {
 		object.on(settings, () => inUse.sync());
 		// One tool object for every give: an unchanged give installs nothing again.
 		const tools = [modelsTool(inUse)];
-		thingHarness(object, ModelProviderV1, (things, objects) => {
+		thingHarness(object, ModelProviderV2, (things, objects) => {
 			const usable = things.filter((held) => held.granted.has("use") && code.value.has(held.kind));
 			inUse.keep(usable);
 			return {

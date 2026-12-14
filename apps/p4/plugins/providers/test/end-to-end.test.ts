@@ -11,29 +11,19 @@ import {
 	type Context,
 	BACKGROUND_CONTEXT as context,
 	defineFacet,
-	type ModelId,
-	type ProviderId,
 	until,
 	type WorkspaceId,
 	withCancel,
 } from "@earendil-works/p4/v1";
-import { ModelDefinitions } from "@earendil-works/p4/v1/server";
-import { ids, ROOT_CONVERSATION, testModelProvider } from "@earendil-works/p4/v1/testing";
-import {
-	type HeldThing,
-	interfaceSlot,
-	type KnownSettings,
-	ModelProviderCode,
-	type OpenHarness,
-	ROOT_CONVERSATION_ID,
-	thingHarness,
-} from "@earendil-works/p4/v1/worker";
-import { FAUX_MODELS, FauxModelProvider } from "../../../src/api/v1/faux-model-provider/contract.ts";
-import fauxServer from "../../../src/api/v1/faux-model-provider/server.ts";
-import { scripted } from "../../../src/api/v1/faux-model-provider/worker.ts";
-import { within } from "../../../test/until.ts";
-import { SENDER } from "../../harness/test/world.ts";
-import { ModelProviderV1 } from "../contract.ts";
+import { ids, ROOT_CONVERSATION, testModelProvider, within } from "@earendil-works/p4/v1/testing";
+import { ROOT_CONVERSATION_ID } from "@earendil-works/p4/v1/worker";
+import type { KnownSettings, OpenHarness } from "@earendil-works/p4/v1/worker/harness";
+import { type HeldThing, interfaceSlot, thingHarness } from "@earendil-works/p4/v1/worker/harness";
+import { FAUX_MODELS, FauxModelProvider, fauxServer, scripted } from "../../../test/faux-model-provider.ts";
+import { SENDER } from "../../../test/harness-world.ts";
+import { ModelDefinitions } from "../contract.server.ts";
+import { type ModelId, ModelProviderV2, type ProviderId } from "../contract.ts";
+import { ModelProviderCode } from "../contract.worker.ts";
 import { own } from "./own-ids.ts";
 import { type ProvidersServer, providersServer } from "./server-world.ts";
 import { type WorkerWorld, workerWorld } from "./worker-world.ts";
@@ -65,14 +55,14 @@ async function held(
 		workspace,
 		depth: 0,
 		kind: FauxModelProvider.name,
-		implements: ModelProviderV1.name,
+		implements: ModelProviderV2.name,
 		ref: ref as unknown as HeldThing["ref"],
 		granted: ref.granted,
 	};
 }
 
 /** The interface part's slot: where the sessions plugin's holding lists the model providers for this plugin's part. */
-const PROVIDERS_SLOT = interfaceSlot(ModelProviderV1.name, "pi.providers");
+const PROVIDERS_SLOT = interfaceSlot(ModelProviderV2.name, "pi.providers");
 
 /** A holding's lists of `things` (model providers of the test kind): under their kind, and at the interface part's slot. */
 const listed = (things: readonly HeldThing[]) =>

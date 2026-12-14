@@ -11,24 +11,23 @@ import type { StatementSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { NodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
 import {
-	AgentKind,
 	BACKGROUND_CONTEXT as context,
 	createHost,
 	defineFacet,
-	MachineV1,
-	ModelProviderV1,
 	openStore,
 	type P4Principal,
 	Server,
-	SessionDefaultsKind,
 	type SessionId,
 	sqliteBackend,
 	type ThingId,
 } from "@earendil-works/p4/v1";
+import { MachineV1 } from "@earendil-works/p4/v1/environments";
+import { ModelProviderV2 } from "@earendil-works/p4/v1/providers";
 import { callerKey, ServerRuntime, WorkerRunners } from "@earendil-works/p4/v1/server";
 import { ids } from "@earendil-works/p4/v1/testing";
-import { assertPlans, pages, recorded } from "../../things/test/plans.ts";
-import { THINGS } from "../../things/test/world.ts";
+import { assertPlans, pages, recorded } from "../../../test/things/plans.ts";
+import { THINGS } from "../../../test/things/world.ts";
+import { AgentKind, SessionDefaultsKind } from "../contract.ts";
 import { DefaultsStore } from "../defaults.ts";
 import { sessionChoices } from "../references.ts";
 import sessionsFacet from "../server.ts";
@@ -55,7 +54,7 @@ const D2 = ids.thing("d2", SessionDefaultsKind);
 const AT = { machine: ids.thing("m1", MachineV1), folder: ids.folder("/w") } as const;
 /** The person whose recent folders the seeded makes and moves write. */
 const ANN = ids.person("ann");
-const MODEL = { provider: ids.thing("p1", ModelProviderV1), model: ids.model("m"), thinking: "off" } as const;
+const MODEL = { provider: ids.thing("p1", ModelProviderV2), model: ids.model("m"), thinking: "off" } as const;
 
 describe("the plans of the agent thing's store's reads", () => {
 	it("search their index or the key, and never sort", async () => {

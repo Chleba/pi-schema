@@ -15,8 +15,10 @@ import {
 	PluginError,
 	type Provider,
 } from "@earendil-works/p4/v1";
-import { type InterfaceHeld, lazyStream } from "@earendil-works/p4/v1/worker";
-import { type ModelProviderV1, NOT_OFFERED, type ProviderId } from "./contract.ts";
+import { lazyStream } from "@earendil-works/p4/v1/worker";
+import type { InterfaceHeld } from "@earendil-works/p4/v1/worker/harness";
+import type { ModelProviderV2, ProviderId } from "./contract.ts";
+import { NOT_OFFERED } from "./own.ts";
 
 /** What a held provider reads of the session: its definitions now, and its kind's request code (loaded once). */
 export type ProviderSource = {
@@ -27,7 +29,7 @@ export type ProviderSource = {
 };
 
 /** Model provider `held`'s provider: see the file's head. */
-export function heldProvider(held: InterfaceHeld<typeof ModelProviderV1>, source: ProviderSource): Provider {
+export function heldProvider(held: InterfaceHeld<typeof ModelProviderV2>, source: ProviderSource): Provider {
 	const { thing, kind, ref } = held;
 	const name = ref.info.value.providerName;
 	/**

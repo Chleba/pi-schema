@@ -143,7 +143,7 @@ import { extensionForImageMimeType, readClipboardImage } from "../../utils/clipb
 import { flushStdout } from "../../utils/flush-stdout.ts";
 import { parseGitUrl } from "../../utils/git.ts";
 import { ensurePngTranscoder } from "../../utils/image-convert.ts";
-import { getCwdRelativePath, pathsEqual, resolvePath, shortenHomePath } from "../../utils/paths.ts";
+import { getCwdRelativePath, pathsEqual, resolveLinkUrl, resolvePath, shortenHomePath } from "../../utils/paths.ts";
 import { killTrackedDetachedChildren } from "../../utils/shell.ts";
 import { loadAllHighlightLanguages } from "../../utils/syntax-highlight.ts";
 import { stripBom } from "../../utils/text.ts";
@@ -443,6 +443,8 @@ type LoginProviderCompletionOption = {
 };
 
 const RADIUS_LOGIN_INTRO = "Radius is a service crafted for Pi by the builders of Pi, Earendil Works";
+// The Pi to Radius intro (easter-egg-radius.ts) is off: it plays neither on startup nor through /radius.
+const RADIUS_INTRO_ENABLED = false;
 
 const AUTH_TYPE_ORDER = { oauth: 0, api_key: 1 } satisfies Record<AuthSelectorProvider["authType"], number>;
 
@@ -1164,6 +1166,13 @@ export class InteractiveMode {
 
 		// An external SIGTSTP (kill -TSTP) restores the terminal like Ctrl+Z (#12272).
 		this.ui.setSuspendSignalHandler(() => this.handleCtrlZ());
+		// Before extensions initialize: a session_start dialog may be open when the theme file changes, and cached
+		// output (such as Box backgrounds) only follows a theme change through invalidate().
+		onThemeChange(() => {
+			this.ui.invalidate();
+			this.updateEditorBorderColor();
+			this.ui.requestRender();
+		});
 		// Start the UI before initializing extensions so session_start handlers can use interactive dialogs
 		this.ui.start();
 		this.isInitialized = true;
@@ -1274,13 +1283,6 @@ export class InteractiveMode {
 		// Render initial messages AFTER showing loaded resources
 		this.renderInitialMessages();
 
-		// Set up theme file watcher
-		onThemeChange(() => {
-			this.ui.invalidate();
-			this.updateEditorBorderColor();
-			this.ui.requestRender();
-		});
-
 		// Set up git branch watcher (uses provider instead of footer)
 		this.footerDataProvider.onBranchChange(() => {
 			this.ui.requestRender();
@@ -1292,7 +1294,9 @@ export class InteractiveMode {
 		// Flush the completed startup state before loading the remaining syntax grammars.
 		this.ui.renderNow();
 		// The Pi to Radius morph plays once. It needs fullscreen mode, so other modes leave it for a later start.
-		if (!this.settingsManager.getRadiusIntroShown() && this.playRadius()) this.settingsManager.setRadiusIntroShown();
+		if (RADIUS_INTRO_ENABLED && !this.settingsManager.getRadiusIntroShown() && this.playRadius()) {
+			this.settingsManager.setRadiusIntroShown();
+		}
 		void loadAllHighlightLanguages().then(() => {
 			if (!this.isInitialized) return;
 			this.ui.invalidate();
@@ -1598,6 +1602,8 @@ export class InteractiveMode {
 		return {
 			...getMarkdownTheme(),
 			codeBlockIndent: this.settingsManager.getCodeBlockIndent(),
+			resolveLink: (href) => resolveLinkUrl(href, this.sessionManager.getCwd()),
+			showLinkUrls: this.settingsManager.getShowLinkUrls(),
 		};
 	}
 
@@ -2974,6 +2980,8 @@ export class InteractiveMode {
 	private showTopExtensionDialog(): void {
 		const top = this.extensionDialogs.at(-1);
 		const component = top?.component ?? this.editor;
+		// A covered dialog or the editor missed invalidations while unmounted, such as a theme change.
+		component.invalidate();
 		this.editorContainer.clear();
 		this.editorContainer.addChild(component);
 		this.ui.setFocus(component);
@@ -3583,7 +3591,7 @@ export class InteractiveMode {
 				this.editor.setText("");
 				return;
 			}
-			if (text === "/radius") {
+			if (RADIUS_INTRO_ENABLED && text === "/radius") {
 				this.playRadius();
 				this.editor.setText("");
 				return;
@@ -5267,6 +5275,8 @@ export class InteractiveMode {
 			if (this.activeSelectorToken !== token) return;
 			this.activeSelectorToken = undefined;
 			this.activeSelectorDispose = undefined;
+			// The editor missed invalidations while the selector replaced it, such as a theme change.
+			this.editor.invalidate();
 			this.editorContainer.clear();
 			this.editorContainer.addChild(this.editor);
 			this.ui.setFocus(this.editor);
@@ -5313,6 +5323,7 @@ export class InteractiveMode {
 					availableThemes: getAvailableThemes(),
 					hideThinkingBlock: this.hideThinkingBlock,
 					mermaidRenderingMode: this.settingsManager.getMermaidRenderingMode(),
+					showLinkUrls: this.settingsManager.getShowLinkUrls(),
 					collapseChangelog: this.settingsManager.getCollapseChangelog(),
 					doubleEscapeAction: this.settingsManager.getDoubleEscapeAction(),
 					treeFilterMode: this.settingsManager.getTreeFilterMode(),
@@ -5420,6 +5431,11 @@ export class InteractiveMode {
 						this.settingsManager.setMermaidRenderingMode(mode);
 						this.chatContainer.invalidate();
 						this.ui.requestRender();
+					},
+					onShowLinkUrlsChange: (show) => {
+						this.settingsManager.setShowLinkUrls(show);
+						// Rendered messages hold the Markdown theme they were created with.
+						this.rebuildChatFromMessages();
 					},
 					onCollapseChangelogChange: (collapsed) => {
 						this.settingsManager.setCollapseChangelog(collapsed);
@@ -6545,13 +6561,15 @@ export class InteractiveMode {
 		void session.modelRuntime
 			.refresh({ providers: [providerId], signal: controller.signal })
 			.then(async (result) => {
+				// A session replacement retires the runtime and aborts its refresh; that is not a timeout.
+				if (this.session !== session) return;
 				if (result.aborted) {
 					this.showWarning(`${actionLabel}, but its model catalog refresh timed out; using cached models.`);
 				} else if (result.errors.size > 0) {
 					this.showWarning(`${actionLabel}, but its model catalog could not be refreshed; using cached models.`);
 				}
-				// Do not replace a model or session selected while the refresh was running.
-				if (deferSelection && this.session === session && session.model === previousModel) {
+				// Do not replace a model selected while the refresh was running.
+				if (deferSelection && session.model === previousModel) {
 					await finishAuthentication();
 				}
 				this.updateAvailableProviderCount();
@@ -6559,6 +6577,7 @@ export class InteractiveMode {
 				this.ui.requestRender();
 			})
 			.catch((error: unknown) => {
+				if (this.session !== session) return;
 				this.showWarning(
 					`${actionLabel}, but its model catalog could not be refreshed: ${error instanceof Error ? error.message : String(error)}`,
 				);

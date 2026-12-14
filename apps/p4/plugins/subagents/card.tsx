@@ -5,8 +5,9 @@
 // host's `useOpenConversation`); plain text while the call runs, for a result that keeps none, or where no host opens
 // conversations.
 
-import type { ConversationKey } from "@earendil-works/p4/v1";
-import { type ToolCall, type ToolCard, useMessages, useOpenConversation } from "@earendil-works/p4/v1/web";
+import type { ConversationKey } from "@earendil-works/p4/v1/harness";
+import { useMessages } from "@earendil-works/p4/v1/web";
+import { type ToolCall, type ToolCard, useOpenConversation } from "@earendil-works/p4/v1/web/transcript";
 import { wordsOf } from "./card-words.ts";
 import { messages } from "./messages.ts";
 import styles from "./subagents.module.css";
@@ -23,7 +24,7 @@ export const subagentCard: ToolCard = {
 	},
 	summary: (count) => ({ message: messages.message("calls", count), count }),
 	hasResult: (call) => (wordsOf(call).name === undefined ? false : "inline"),
-	Result: SubagentName,
+	result: SubagentName,
 };
 
 /** The subagent a call names, opening its transcript where the host can. */

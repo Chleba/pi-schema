@@ -12,15 +12,17 @@
 // last commit wins); a level alone with no model yet is refused, nothing written.
 
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import {
-	type ConversationKey,
 	BACKGROUND_CONTEXT as context,
 	type Host,
 	type P4Principal,
 	type Party,
 	type Reference,
+	type Role,
 	type SessionId,
 	sessionOf,
 	until,
@@ -28,43 +30,40 @@ import {
 	Workspace,
 	type WorkspaceId,
 } from "@earendil-works/p4/v1";
+import type { ConversationKey } from "@earendil-works/p4/v1/harness";
 import { makeWorkspace, Things } from "@earendil-works/p4/v1/server";
 import {
 	ids,
 	owner as machineOwner,
+	Place,
 	ROOT_CONVERSATION,
 	TEST_MODEL_PROVIDER,
+	TEST_PLACES,
 	type TestHarness,
 	type TestServer,
+	type TestThings,
 	testHarness,
 	testServer,
+	thingsStore,
+	within,
 } from "@earendil-works/p4/v1/testing";
-import {
-	fauxAssistantMessage,
-	fauxText,
-	fauxToolCall,
-	type SessionObjects,
-	withChordHost,
-} from "@earendil-works/p4/v1/worker";
-import { Place } from "../../../test/plugins/places/contract.ts";
-import { within } from "../../../test/until.ts";
-import { ThingsStore } from "../../things/contract.server.ts";
-import type { Role } from "../../things/rungs.ts";
+import { fauxAssistantMessage, fauxText, fauxToolCall, withChordHost } from "@earendil-works/p4/v1/worker";
+import type { SessionObjects } from "@earendil-works/p4/v1/worker/harness";
 import { sessionToolsOf } from "../session-tools.ts";
 import { AgentStore } from "../store.ts";
 
 let t: TestServer;
 let h: TestHarness;
-let store: Reference<typeof ThingsStore>;
+let store: TestThings;
 let agentStore: Reference<typeof AgentStore>;
 let pi: WorkspaceId;
 let by: { readonly kind: "person"; readonly person: Awaited<ReturnType<typeof machineOwner>>["person"] };
 
 before(async () => {
-	t = await testServer({ plugins: ["test/plugins/places", TEST_MODEL_PROVIDER] }, context);
+	t = await testServer({ plugins: [TEST_PLACES, TEST_MODEL_PROVIDER] }, context);
 	by = { kind: "person", person: (await machineOwner(t, context)).person };
 	h = await testHarness(t, { plugins: [] }, context);
-	store = await t.host.get(ThingsStore, {}, context);
+	store = await thingsStore(t.host, context);
 	agentStore = await t.host.get(AgentStore, {}, context);
 	pi = await t.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
 });
@@ -108,8 +107,8 @@ async function script(code: string): Promise<unknown> {
 
 /** The role of session `session`'s agents' row at `at`, if any. */
 async function rowOf(at: WorkspaceId, session: SessionId): Promise<string | undefined> {
-	const rows = await store.roles.at.page({ at }, 20, context);
-	return rows.items.find(({ party }) => party.kind === "agent" && party.session === session)?.role;
+	const rows = await store.rolesAt(at, context);
+	return rows.find(({ party }) => party.kind === "agent" && party.session === session)?.role;
 }
 
 /** The session's workspace info as the server has it, once `done` holds. */
@@ -151,7 +150,7 @@ describe("the session make", () => {
 			[
 				await rowOf(session, sessionOf(h.workspace)),
 				await rowOf(session, sessionOf(session)),
-				(await store.workspaces.one.page({ workspace: session }, 1, context)).items[0]?.private,
+				(await store.workspace(session, context))?.private,
 			],
 			["admin", "editor", true],
 		);
@@ -265,24 +264,44 @@ describe("moving the session with edit", () => {
 	it("moves the session from the next run: its default and the main conversation, no recent folder", async () => {
 		const before = (await stored()).location;
 		assert.ok(before !== null, "the session works somewhere at first");
+		const folder = join(t.home, "srv", "moved");
+		await mkdir(folder, { recursive: true });
+		// As an agent may type it: the server places it (`.` and the trailing separator gone, the machine's spelling).
+		const typed = JSON.stringify(`${join(t.home, "srv")}/./moved/`);
 		const moved = (await script(
-			`return await tools.pi__sessions__session__edit({ location: { folder: "/srv/moved" } });`,
+			`return await tools.pi__sessions__session__edit({ location: { folder: ${typed} } });`,
 		)) as { location: unknown; note: string };
-		assert.equal(moved.note, "You'll work in /srv/moved on This device from your next run (after this answer).");
-		const location = { machine: before.machine, folder: "/srv/moved" };
+		assert.equal(
+			moved.note,
+			`You'll work in ${folder} on This device from your next run (after this answer).`,
+			"the move answers the placed folder",
+		);
+		const location = { machine: before.machine, folder };
 		assert.deepEqual(moved.location, location);
 		assert.deepEqual(await stored(), { location, main: location }, "the default and the main conversation");
 		const folders = (
 			await agentStore.recent.ofMachine.page({ person: by.person, machine: before.machine }, 10, context)
 		).items;
-		assert.ok(!folders.includes(ids.folder("/srv/moved")), "an agent's move is no person's recent folder");
+		assert.ok(!folders.includes(ids.folder(folder)), "an agent's move is no person's recent folder");
 	});
 
-	it("takes a machine by name and refuses one no machine here has", async () => {
+	it("takes a machine by name and refuses one no machine here has, and a folder missing there", async () => {
+		const folder = join(t.home, "srv", "named");
+		await mkdir(folder, { recursive: true });
 		const named = (await script(
-			`return await tools.pi__sessions__session__edit({ location: { folder: "/srv/named", machine: "This device" } });`,
+			`return await tools.pi__sessions__session__edit({ location: { folder: ${JSON.stringify(folder)}, machine: "This device" } });`,
 		)) as { location: { folder: string } };
-		assert.equal(named.location.folder, "/srv/named");
+		assert.equal(named.location.folder, folder);
+		const missing = JSON.stringify(join(t.home, "srv", "missing"));
+		assert.match(
+			(
+				(await script(`return await tools.pi__sessions__session__edit({ location: { folder: ${missing} } });`)) as {
+					error: string;
+				}
+			).error,
+			/can't be placed: .*no such file or directory/,
+			"a folder missing on the machine refused",
+		);
 		assert.deepEqual(
 			await script(
 				`return await tools.pi__sessions__session__edit({ location: { folder: "/srv/x", machine: "nowhere" } });`,

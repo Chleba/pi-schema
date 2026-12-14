@@ -1,4 +1,4 @@
-// The sign-in plugin's promised server objects (`/v1/server`, target §10; ERNDL-1272's core): `SignIns` (the
+// The sign-in plugin's contract for server code (`@earendil-works/p4/v1/server/sign-in`, target §10): `SignIns` (the
 // sign-ins: one row each, a token `<id>.<secret>` whose secret is kept only as its hash), `SignInFlow` (what a provider
 // calls once someone proved who they are: an identity to a person, a sign-in issued) and `SignInProviders` (the
 // registry each provider contributes its title and routes to, served under `/_p4/sign-in/<name>/`). Server code only:
@@ -15,6 +15,7 @@ import {
 	obj,
 	oneOf,
 	opt,
+	ordered,
 	P4Principal,
 	PersonId,
 	queries,
@@ -24,6 +25,7 @@ import {
 	union,
 } from "@earendil-works/p4/v1";
 import type { HttpRequest, HttpResponse } from "@earendil-works/p4/v1/server";
+import { PersonSignIns } from "./contract.ts";
 import { signInPlugin } from "./plugin.ts";
 
 /** Where every provider's routes live: `/_p4/sign-in/<name>/` and below, public. */
@@ -56,11 +58,13 @@ export const UrlTokenLasts = oneOf("once", "hour", "day");
 export type UrlTokenLasts = Static<typeof UrlTokenLasts>;
 
 /**
- * The server's sign-ins (one per server): their rows as named queries, issue, verify, revoke, and URL tokens for
- * navigations that carry no header (a download, a terminal attach, a media element's reads).
+ * The server's sign-ins (one per server): their rows as named queries, every person's counted (`people`), issue,
+ * verify, revoke, and URL tokens for navigations that carry no header (a download, a terminal attach, a media
+ * element's reads).
  */
 export const SignIns = signInPlugin.local("sign-ins", {
-	version: 1,
+	// 2: `people`.
+	version: 2,
 	params: {},
 	members: {
 		/**
@@ -73,9 +77,14 @@ export const SignIns = signInPlugin.local("sign-ins", {
 			all: obj({}),
 		}),
 		/**
-		 * A new sign-in for person `person` (named `name` now) as identity (`provider`, `subject`): its id and its token
-		 * (shown once, kept only hashed). The principal it authenticates as is that person's, with the sign-in's id
-		 * (`signIn`).
+		 * Every person's sign-ins counted: one row per person with at least one, by person id, live; a sign-in used, made
+		 * or ended changes only its person's row.
+		 */
+		people: ordered(PersonSignIns, { key: ["person"], order: ["person"] }),
+		/**
+		 * A new sign-in for person `person` (named `name` now) as identity (`provider`, `subject`): its id and its
+		 * token (shown once, kept only hashed). The principal it authenticates as is that person's, with the sign-in's
+		 * id (`signIn`).
 		 */
 		issue: method(
 			obj({
@@ -95,7 +104,10 @@ export const SignIns = signInPlugin.local("sign-ins", {
 		 * close. Whether it ended one: `false` when `person` has no sign-in `signIn` (another's is never ended).
 		 */
 		revoke: method(obj({ person: SignedInPerson, signIn: SignInId }), bool()),
-		/** Ends every sign-in of the persons `persons` (a cleanup's sign-outs), in one write. */
+		/**
+		 * Ends every sign-in of the persons `persons` (removed from the Pi, or an owner's End sign-ins), in one write.
+		 *
+		 */
 		revokeOf: method(obj({ persons: arr(SignedInPerson) })),
 		/**
 		 * A URL for `path` that authenticates as sign-in `signIn` (the person calling, passed by the object that asks),
@@ -119,7 +131,7 @@ const Completed = union([
 ]);
 
 /**
- * What a provider calls once someone proved who they are (ERNDL-1272): `complete` maps the identity (provider,
+ * What a provider calls once someone proved who they are: `complete` maps the identity (provider,
  * subject) to a person (making one for a new subject with `makes: "person"`, refusing it with `"none"`), replaces the
  * provider's groups of that person when it names them, and issues a sign-in; `identify` maps an identity to a person
  * the provider already knows (the owner link's: the machine's owner); `revokeIdentity` ends every sign-in of an

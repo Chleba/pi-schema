@@ -15,20 +15,22 @@ import {
 	type SessionObjects,
 	SessionSettings,
 	ThingHarnessParts,
-} from "@earendil-works/p4/v1/worker";
-import thingsWorker from "../../things/worker.ts";
-import { BUILT_IN_MODEL_PROVIDERS, ModelProviderV1 } from "../contract.ts";
+} from "@earendil-works/p4/v1/worker/harness";
+import { serveHarnessParts } from "../../../test/harness-parts.ts";
+import { BUILT_IN_MODEL_PROVIDERS, ModelProviderV2 } from "../contract.ts";
 import { ModelProviderCode } from "../contract.worker.ts";
 
 /** The providers plugin's root. */
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
-/** What the worker's other plugins give: the things plugin's registries, the session's settings (none). */
+/** What the harness plugin gives the worker's other plugins: the kinds' parts' registries, the session's settings (none). */
 const STUBS: readonly PluginFacet<P4Principal>[] = [
-	{ name: "pi.things", facet: thingsWorker },
 	{
 		name: "pi.harness",
-		facet: defineFacet((host) => host.serve(SessionSettings, { compose: () => null })),
+		facet: defineFacet((host) => {
+			serveHarnessParts(host);
+			host.serve(SessionSettings, { compose: () => null });
+		}),
 	},
 ];
 
@@ -50,7 +52,7 @@ const held = (thing: string, kind: string, granted: readonly string[]): HeldThin
 		workspace: "s1",
 		depth: 0,
 		kind,
-		implements: ModelProviderV1.name,
+		implements: ModelProviderV2.name,
 		ref: { info: { value: { providerName: "Anthropic" } } },
 		granted: new Set(granted),
 	}) as unknown as HeldThing;
@@ -70,7 +72,7 @@ describe("the providers plugin on a worker", () => {
 	});
 
 	it("gives a provider per held model provider with Use whose kind has request code, under its thing's id", async () => {
-		const parts = (await tested.host.registry(InterfaceHarnessParts, context)).value.get(ModelProviderV1.name);
+		const parts = (await tested.host.registry(InterfaceHarnessParts, context)).value.get(ModelProviderV2.name);
 		assert.equal(parts?.length, 1);
 		const part = parts![0]!.value.part;
 		const things = [

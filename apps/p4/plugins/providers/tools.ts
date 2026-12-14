@@ -3,15 +3,15 @@
 // and filtered on the server). One tool whatever the number of model provider kinds.
 
 import { agentTool, arr, obj, opt, PluginError, str } from "@earendil-works/p4/v1";
-import { defineTool } from "@earendil-works/p4/v1/worker";
-import { ModelProviderV1, ProviderRows } from "./contract.ts";
+import { defineTool } from "@earendil-works/p4/v1/worker/harness";
+import { ModelProviderV2, ProviderRows } from "./contract.ts";
 import type { ModelsInUse } from "./models-in-use.ts";
 import { providersPlugin } from "./plugin.ts";
 
 /** The models tool: the session's model providers with their models, filtered by `query`. */
 export function modelsTool(inUse: ModelsInUse) {
 	return defineTool({
-		name: agentTool(ModelProviderV1.name, "models"),
+		name: agentTool(ModelProviderV2.name, "models"),
 		description:
 			"The models this session's agents may use, with each one's provider and id. Grouped by model provider: each " +
 			"provider's id (`provider`) and `providerName` and its models (`model`, `name`, `reasoning`, `contextWindow`, " +

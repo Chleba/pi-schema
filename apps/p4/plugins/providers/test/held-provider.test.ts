@@ -6,8 +6,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Api, Model } from "@earendil-works/p4/v1";
-import { createModels, fauxAssistantMessage, fauxProvider, type InterfaceHeld } from "@earendil-works/p4/v1/worker";
-import type { ModelProviderV1 } from "../contract.ts";
+import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/p4/v1/worker";
+import type { InterfaceHeld } from "@earendil-works/p4/v1/worker/harness";
+import type { ModelProviderV2 } from "../contract.ts";
 import { heldProvider } from "../held-provider.ts";
 
 const faux = fauxProvider({ provider: "recording", models: [{ id: "m" }] });
@@ -18,7 +19,7 @@ const held = (auth: object) =>
 		thing: "P",
 		kind: "test.recording",
 		ref: { info: { value: { providerName: "Recording" } }, authorize: async () => ({ auth }) },
-	}) as unknown as InterfaceHeld<typeof ModelProviderV1>;
+	}) as unknown as InterfaceHeld<typeof ModelProviderV2>;
 
 describe("a held model provider's request", () => {
 	it("keeps the account's endpoint pi-ai resolved from the thing's auth (Astra)", async () => {

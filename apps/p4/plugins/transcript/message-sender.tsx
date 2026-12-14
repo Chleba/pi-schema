@@ -4,8 +4,9 @@
 // view, the coding app's frame), an archived one's too.
 
 import { Message } from "@earendil-works/elanor-react";
-import { SmartToyIcon, useMessages, useOpenConversation } from "@earendil-works/p4/v1/web";
+import { SmartToyIcon, useMessages } from "@earendil-works/p4/v1/web";
 import type { SenderLineProps } from "./contract.web.ts";
+import { useOpenConversation } from "./contract.web.ts";
 import { messages } from "./messages.ts";
 import styles from "./transcript.module.css";
 
@@ -51,7 +52,8 @@ function SubagentSender({ sender }: { readonly sender: Extract<SenderLineProps["
 				name
 			) : (
 				<button
-					aria-label={t("openSubagent", sender.name)}
+					// The name with its outcome ("reviewer · failed"): a label of the name alone would hide it.
+					aria-label={t("openSubagent", words)}
 					className={styles.senderOpen}
 					data-transcript-sender-open={sender.conversation}
 					onClick={() => open(sender.conversation)}

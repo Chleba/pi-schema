@@ -14,7 +14,6 @@ import {
 	type Context,
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
-	conversationKey,
 	type Model,
 	type P4Principal,
 	PluginError,
@@ -23,27 +22,25 @@ import {
 	until,
 	withCancel,
 } from "@earendil-works/p4/v1";
-import { ids } from "@earendil-works/p4/v1/testing";
+import { conversationKey } from "@earendil-works/p4/v1/harness";
+import { ids, within } from "@earendil-works/p4/v1/testing";
 import {
 	createModels,
 	fauxAssistantMessage,
 	fauxProvider,
-	type InterfaceHeld,
 	ROOT_CONVERSATION_ID,
-	type SessionObjects,
-	type SessionSettings,
 	withChordHost,
 } from "@earendil-works/p4/v1/worker";
-import { within } from "../../../test/until.ts";
+import type { InterfaceHeld, SessionObjects, SessionSettings } from "@earendil-works/p4/v1/worker/harness";
 import {
 	BUILT_IN_MODEL_PROVIDERS,
 	type ModelId,
-	ModelProviderV1,
-	NOT_OFFERED,
+	ModelProviderV2,
 	type ProviderId,
 	SessionModels,
 } from "../contract.ts";
 import { ModelsInUse } from "../models-in-use.ts";
+import { NOT_OFFERED } from "../own.ts";
 import { own } from "./own-ids.ts";
 import { type ProvidersServer, providersServer } from "./server-world.ts";
 
@@ -60,7 +57,7 @@ afterEach(() => s.close());
 /** What one case gets: the session's id, the held model provider, two of its models, and the case's own parts. */
 type Case = {
 	readonly session: SessionId;
-	readonly held: InterfaceHeld<typeof ModelProviderV1>;
+	readonly held: InterfaceHeld<typeof ModelProviderV2>;
 	readonly models: readonly ModelId[];
 	readonly ctx: Ctx<P4Principal>;
 };
@@ -76,16 +73,18 @@ async function withSession<T>(fn: (c: Case) => Promise<T>): Promise<T> {
 	return s.host.root(
 		async (ctx) => {
 			const ref = await ctx.get(Anthropic.contract, { workspace: session, thing });
-			const held: InterfaceHeld<typeof ModelProviderV1> = {
+			const held: InterfaceHeld<typeof ModelProviderV2> = {
 				thing,
 				workspace: session,
 				depth: 0,
 				kind: Anthropic.name,
-				implements: ModelProviderV1.name,
+				implements: ModelProviderV2.name,
 				ref,
 				granted: ref.granted,
 			};
-			const models = ref.info.value.models.map(({ model }) => model);
+			const watch = await ref.models.watch(ctx);
+			const models = watch.value.rows.map(({ model }) => model);
+			await watch.stop();
 			return fn({ session, held, models, ctx });
 		},
 		context,
@@ -332,7 +331,7 @@ function settable<T>(initial: T) {
 const STAND_IN = ids.session("s");
 
 /** The stand-in session's model provider. */
-const P = ids.thing("P", ModelProviderV1);
+const P = ids.thing("P", ModelProviderV2);
 
 /**
  * The models in use over a stand-in session: `SessionModels` listing provider `P` (complete), its rows offering `rows`,
@@ -348,7 +347,8 @@ function transitions(define: (model: string) => Promise<unknown>, rows: readonly
 	});
 	const providers = settable<readonly ProviderId[]>([P]);
 	const complete = settable(true);
-	const offered = settable(rows.map((id) => info(id)));
+	// The provider's models as its list tells them: whole, no more after.
+	const offered = settable({ rows: rows.map((id) => info(id)), moreAfter: false });
 	const definition = async ({ model }: { model: string }) => define(model);
 	// A stand-in worker host whose holds answer the settables (`hold` takes the host from the context).
 	const host = {
@@ -375,7 +375,7 @@ function transitions(define: (model: string) => Promise<unknown>, rows: readonly
 	const ids = () => inUse.models(P).map(({ id }) => id);
 	/** New rows offering `next`, each named `<id> <edition>` (another edition: rows that changed though the ids didn't). */
 	const offer = (next: readonly string[], edition = "") =>
-		offered.set(next.map((id) => info(id, `${id} ${edition}`.trim())));
+		offered.set({ rows: next.map((id) => info(id, `${id} ${edition}`.trim())), moreAfter: false });
 	return { inUse, providers, offer, objects, holding, effect, ids };
 }
 

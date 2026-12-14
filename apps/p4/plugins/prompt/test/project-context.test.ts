@@ -30,15 +30,9 @@ import {
 	withAbortSignal,
 } from "@earendil-works/p4/v1";
 import { OneThing } from "@earendil-works/p4/v1/server";
-import { ids } from "@earendil-works/p4/v1/testing";
-import {
-	type ExecutionEnv,
-	type HarnessPart,
-	NodeExecutionEnv,
-	type PromptSection,
-} from "@earendil-works/p4/v1/worker";
-import { within } from "../../../test/until.ts";
-import { type KindServer, kindServer } from "../../things/test/kind-server.ts";
+import { ids, type KindServer, kindServer, within } from "@earendil-works/p4/v1/testing";
+import { type ExecutionEnv, NodeExecutionEnv, type PromptSection } from "@earendil-works/p4/v1/worker";
+import type { HarnessPart } from "@earendil-works/p4/v1/worker/harness";
 import { type AgentsFilesId, AgentsFilesKind, type AgentsFilesSwitches } from "../contract.ts";
 import { watchTargets } from "../project-context.ts";
 import promptServer from "../server.ts";
@@ -121,9 +115,8 @@ const shown = (path: string, text: string) =>
 /** The section's text for `files` (each from `shown`): the heading, then the files. */
 const expected = (...files: string[]) => [HEADING, ...files].join("\n\n");
 
-/** The part's sections, as a list (`Array.isArray` narrows a readonly array to `any[]`, so the single one is cast). */
-const sections = (part: HarnessPart): readonly PromptSection[] =>
-	part.prompt === undefined ? [] : Array.isArray(part.prompt) ? part.prompt : [part.prompt as PromptSection];
+/** The part's sections (none: an empty list). */
+const sections = (part: HarnessPart): readonly PromptSection[] => part.prompt ?? [];
 
 /**
  * What `part`'s sections render together for a request with `env` under `ctx` (they read no other field of Durable's

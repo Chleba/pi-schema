@@ -19,30 +19,32 @@ import {
 	type ComposeContext,
 	type Context,
 	contribute,
-	conversationKey,
 	defineFacet,
 	forbidden,
 	type KindName,
 	type RegistryTable,
 	type ThingId,
 } from "@earendil-works/p4/v1";
+import { conversationKey } from "@earendil-works/p4/v1/harness";
 import {
 	Connection,
 	type ConversationId,
 	type ExecutionEnv,
-	type HarnessLocation,
-	type HarnessPart,
-	type InterfaceHeld,
 	LocalExecutionEnv,
 	NodeExecutionEnv,
 	openProcess,
 	type PromptSection,
 	piEnvDaemons,
 	RemoteExecutionEnv,
+} from "@earendil-works/p4/v1/worker";
+import {
+	type HarnessLocation,
+	type HarnessPart,
+	type InterfaceHeld,
 	SessionHarness,
 	shownText,
 	thingHarness,
-} from "@earendil-works/p4/v1/worker";
+} from "@earendil-works/p4/v1/worker/harness";
 import { MachineV1, ThisDevice } from "./contract.ts";
 import {
 	type MachineEnvironment,
@@ -129,7 +131,7 @@ function machinePart(
 		const location = await locationOf(conversation, context);
 		return location !== undefined && working(location.machine)?.ref.state.value.kind === "loading";
 	};
-	const prompt = whereSection(given, loading);
+	const prompt = [whereSection(given, loading)];
 	if (things.length === 0) return { prompt };
 	return {
 		prompt,
