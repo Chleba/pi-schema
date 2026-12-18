@@ -38,13 +38,14 @@
  * catalog is built; the gateway exposes no per-model capability metadata):
  * - CHD_GATEWAY_NON_REASONING_MODELS: force reasoning OFF (checked first).
  * - CHD_GATEWAY_REASONING_MODELS: force reasoning ON.
- * - CHD_GATEWAY_EFFORT_MODELS: force graded reasoning_effort ON; otherwise only glm-5.x ids
- *   get graded effort.
+ * - CHD_GATEWAY_EFFORT_MODELS: force graded reasoning_effort ON; otherwise glm-5.x ids and
+ *   nemochonk-nano-95b get graded effort.
  * - CHD_GATEWAY_NON_VISION_MODELS: force vision OFF (checked first).
  * - CHD_GATEWAY_VISION_MODELS: force vision ON; otherwise only qwen3.8, qwen4, and glm ids get vision.
  *
- * Context windows: the gateway exposes no per-model metadata, so every discovered model is
- * registered with DEFAULT_CONTEXT_WINDOW unless its exact id is listed in CONTEXT_WINDOW_OVERRIDES.
+ * Context windows: every discovered model uses DEFAULT_CONTEXT_WINDOW unless its exact id is
+ * listed in CONTEXT_WINDOW_OVERRIDES; nemochonk-nano-95b uses its verified /models
+ * max_model_len of 1_048_576 tokens.
  */
 import type { Api, Credential, Model, OAuthCredentials, OAuthLoginCallbacks } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
@@ -56,7 +57,7 @@ const DEFAULT_CONTEXT_WINDOW = 128_000;
 /**
  * Per-model context window overrides, in tokens, applied when the catalog is built. Exact model id
  * match; ids not listed keep DEFAULT_CONTEXT_WINDOW. Add an entry when a deployed model accepts a
- * larger window than the gateway default (the gateway itself reports no per-model metadata).
+ * larger window than the gateway default; nemochonk-nano-95b uses its verified max_model_len.
  */
 const CONTEXT_WINDOW_OVERRIDES: Record<string, number> = {
 	edge0_145b: 256_000,
@@ -64,6 +65,7 @@ const CONTEXT_WINDOW_OVERRIDES: Record<string, number> = {
 	"glm-5.3-flash-pro": 500_000,
 	"glm-5.3-flash-verify": 500_000,
 	"glm-5.3-flash-think": 500_000,
+	"nemochonk-nano-95b": 1_048_576,
 	"Qwen4-35B-A3B": 256_000,
 };
 
@@ -196,8 +198,8 @@ function splitList(value: string | undefined): string[] {
 		.filter((entry) => entry.length > 0);
 }
 
-// Thinking-capable families known to work through the gateway. The gateway exposes no
-// per-model capability metadata, so anything not matched here is registered as non-reasoning
+// Thinking-capable families known to work through the gateway, plus the exact-ID
+// nemochonk-nano-95b override below. Other unmatched ids are registered as non-reasoning
 // and can be opted in with CHD_GATEWAY_REASONING_MODELS.
 //   qwen[-.]3 / 3.5 / 3.8 | deepseek(-...)-r1 | think(er) incl. rwkv-thinker | gemma-4
 //   gpt-oss | minimax-m2 | kimi(-k2) | glm-4.5 / glm-4.6 / glm-5.x | hermes | nova | command-a | internlm
@@ -212,10 +214,11 @@ function supportsReasoning(id: string): boolean {
 	if (splitList(process.env.CHD_GATEWAY_REASONING_MODELS).some((entry) => lower.includes(entry))) {
 		return true;
 	}
-	return REASONING_MODEL_PATTERN.test(lower);
+	return id === "nemochonk-nano-95b" || REASONING_MODEL_PATTERN.test(lower);
 }
 
-// Backends that accept OpenAI-style graded `reasoning_effort` (none/low/medium/high/max).
+// Backends that accept OpenAI-style graded `reasoning_effort`; capabilities are model-specific.
+// nemochonk-nano-95b accepts none/low/high/max, while medium is rejected and hidden.
 // Opt other ids in with CHD_GATEWAY_EFFORT_MODELS.
 const EFFORT_MODEL_PATTERN = /glm[-_.]?5/i;
 
@@ -224,7 +227,7 @@ function supportsGradedEffort(id: string): boolean {
 	if (splitList(process.env.CHD_GATEWAY_EFFORT_MODELS).some((entry) => lower.includes(entry))) {
 		return true;
 	}
-	return EFFORT_MODEL_PATTERN.test(lower);
+	return id === "nemochonk-nano-95b" || EFFORT_MODEL_PATTERN.test(lower);
 }
 
 // Image-capable families known to work through the gateway. The gateway exposes no
@@ -261,15 +264,16 @@ function toChatModel(id: string, baseUrl: string): ProviderModelConfig {
 	if (!reasoning) return model;
 	if (supportsGradedEffort(id)) {
 		// Graded-effort backend: pi's default "openai" thinking format sends top-level
-		// reasoning_effort; off maps to "none" (verified to disable thinking). minimal/
-		// xhigh have no backend equivalent and stay hidden.
+		// reasoning_effort; off maps to "none". nemochonk-nano-95b accepts none/low/high/max,
+		// rejects medium, and hides minimal/xhigh; other graded-effort models keep their
+		// existing medium mapping.
 		return {
 			...model,
 			thinkingLevelMap: {
 				off: "none",
 				minimal: null,
 				low: "low",
-				medium: "medium",
+				medium: id === "nemochonk-nano-95b" ? null : "medium",
 				high: "high",
 				xhigh: null,
 				max: "max",
