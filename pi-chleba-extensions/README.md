@@ -133,7 +133,7 @@ Env vars (optional):
 | `CHD_GATEWAY_API_KEY` | — (bearer key, minted in the gateway web console) |
 | `CHD_GATEWAY_NON_REASONING_MODELS` | — (ids forced to reasoning OFF; checked first) |
 | `CHD_GATEWAY_REASONING_MODELS` | — (ids forced to reasoning ON) |
-| `CHD_GATEWAY_EFFORT_MODELS` | — (ids forced to graded `reasoning_effort`; otherwise only glm-5.x ids get graded effort) |
+| `CHD_GATEWAY_EFFORT_MODELS` | — (ids forced to graded `reasoning_effort`; otherwise glm-5.x, qwen4, and nemochonk-nano-95b ids get graded effort) |
 
 ### lmstudio
 

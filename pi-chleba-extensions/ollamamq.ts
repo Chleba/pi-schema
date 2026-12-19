@@ -33,7 +33,7 @@
  *   OLLAMA_MQ_REASONING_MODELS=ids     force reasoning ON (substring match on id)
  *   OLLAMA_MQ_NON_REASONING_MODELS=ids force reasoning OFF (checked first)
  *   OLLAMA_MQ_EFFORT_MODELS=ids        force graded reasoning_effort ON (substring match on
- *                                      id); otherwise only glm-5.x ids get graded effort
+ *                                      id); otherwise glm-5.x and qwen4 ids get graded effort
  *
  * The proxy (v0.5.1+) attaches each backend's configured token itself and strips client
  * credentials before forwarding, so this extension never needs backend keys.
@@ -63,7 +63,7 @@ interface AdminBackend {
 }
 
 const VISION_MODEL_PATTERN =
-	/(^|[-/._])vl([-/._]|$)|vlm|internvl|llava|vision|multimodal|omni|pixtral|gemma-?3|minicpm-v|moondream|smolvlm|idefics|cogvlm|glm-4v|glm[-_.]?5\.3|qwen3|step1v|step3-vision|llama-?3\.2-(11b|90b)|mistral-small-?3\.2|phi-?4-multimodal|ovis/i;
+	/(^|[-/._])vl([-/._]|$)|vlm|internvl|llava|vision|multimodal|omni|pixtral|gemma-?3|minicpm-v|moondream|smolvlm|idefics|cogvlm|glm-4v|glm[-_.]?5\.3|qwen[-_.]?[34]|step1v|step3-vision|llama-?3\.2-(11b|90b)|mistral-small-?3\.2|phi-?4-multimodal|ovis/i;
 
 function splitList(value: string | undefined): string[] {
 	return (value ?? "")
@@ -86,10 +86,10 @@ function hasVision(id: string): boolean {
 // Thinking-capable families known to work through the dispatcher. The proxy exposes no
 // per-model capability metadata, so anything not matched here is registered as non-reasoning
 // and can be opted in with OLLAMA_MQ_REASONING_MODELS.
-//   qwen[-.]3 / 3.5 / 3.8 | deepseek(-...)-r1 | think(er) incl. rwkv-thinker | gemma-4
+//   qwen[-.]3 / 3.5 / 3.8 / 4 | deepseek(-...)-r1 | think(er) incl. rwkv-thinker | gemma-4
 //   gpt-oss | minimax-m2 | kimi(-k2) | glm-4.5 / glm-4.6 / glm-5.x | hermes | nova | command-a | internlm
 const REASONING_MODEL_PATTERN =
-	/qwen[-_.]?3|deepseek[-\w.]*r1|think|gemma-?4|gpt-oss|minimax[-_.]?m2|kimi|glm[-_.]?4[-_.]?[56]|glm[-_.]?5|hermes|nova|command-a|internlm/i;
+	/qwen[-_.]?[34]|deepseek[-\w.]*r1|think|gemma-?4|gpt-oss|minimax[-_.]?m2|kimi|glm[-_.]?4[-_.]?[56]|glm[-_.]?5|hermes|nova|command-a|internlm/i;
 
 function supportsReasoning(id: string): boolean {
 	const lower = id.toLowerCase();
@@ -102,12 +102,38 @@ function supportsReasoning(id: string): boolean {
 	return REASONING_MODEL_PATTERN.test(lower);
 }
 
-// Backends that accept OpenAI-style graded `reasoning_effort` (none/low/medium/high/max).
-// Verified against the glm-5.3-flash backend through the dispatcher: none/low return no
-// thinking, medium/high/max think with growing depth, and thinking streams back as
-// `reasoning` deltas (which pi's openai-completions parser consumes). Opt other ids in
-// with OLLAMA_MQ_EFFORT_MODELS.
-const EFFORT_MODEL_PATTERN = /glm[-_.]?5/i;
+// Backends that accept OpenAI-style graded `reasoning_effort`. Verified against the
+// glm-5.3-flash backend through the dispatcher: none/low return no thinking, medium/high/max
+// think with growing depth, and thinking streams back as `reasoning` deltas (which pi's
+// openai-completions parser consumes). Qwen4 backends take none/low/high/xhigh. Opt other
+// ids in with OLLAMA_MQ_EFFORT_MODELS.
+const EFFORT_MODEL_PATTERN = /glm[-_.]?5|qwen[-_.]?4/i;
+
+// Per-family effort maps for graded-effort backends. glm-5.x accepts none/low/medium/high/max;
+// Qwen4 accepts none/low/high/xhigh — no medium, minimal or max. null hides a level the
+// backend cannot express.
+function effortLevelMap(id: string) {
+	if (/qwen[-_.]?4/i.test(id)) {
+		return {
+			off: "none",
+			minimal: null,
+			low: "low",
+			medium: null,
+			high: "high",
+			xhigh: "xhigh",
+			max: null,
+		} as const;
+	}
+	return {
+		off: "none",
+		minimal: null,
+		low: "low",
+		medium: "medium",
+		high: "high",
+		xhigh: null,
+		max: "max",
+	} as const;
+}
 
 function supportsGradedEffort(id: string): boolean {
 	const lower = id.toLowerCase();
@@ -208,19 +234,11 @@ function buildModels(ids: string[]) {
 		if (!reasoning) return model;
 		if (supportsGradedEffort(id)) {
 			// Graded-effort backend: pi's default "openai" thinking format sends top-level
-			// reasoning_effort; off maps to "none" (verified to disable thinking). minimal/
-			// xhigh have no backend equivalent and stay hidden.
+			// reasoning_effort; off maps to "none" (verified to disable thinking). Levels with
+			// no backend equivalent stay hidden (null); see effortLevelMap for per-family sets.
 			return {
 				...model,
-				thinkingLevelMap: {
-					off: "none",
-					minimal: null,
-					low: "low",
-					medium: "medium",
-					high: "high",
-					xhigh: null,
-					max: "max",
-				} as const,
+				thinkingLevelMap: effortLevelMap(id),
 				compat: {
 					supportsDeveloperRole: false,
 					supportsReasoningEffort: true,

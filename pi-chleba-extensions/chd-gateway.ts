@@ -38,8 +38,8 @@
  * catalog is built; the gateway exposes no per-model capability metadata):
  * - CHD_GATEWAY_NON_REASONING_MODELS: force reasoning OFF (checked first).
  * - CHD_GATEWAY_REASONING_MODELS: force reasoning ON.
- * - CHD_GATEWAY_EFFORT_MODELS: force graded reasoning_effort ON; otherwise glm-5.x ids and
- *   nemochonk-nano-95b get graded effort.
+ * - CHD_GATEWAY_EFFORT_MODELS: force graded reasoning_effort ON; otherwise glm-5.x ids, qwen4
+ *   ids, and nemochonk-nano-95b get graded effort.
  * - CHD_GATEWAY_NON_VISION_MODELS: force vision OFF (checked first).
  * - CHD_GATEWAY_VISION_MODELS: force vision ON; otherwise qwen3.8, qwen4, glm ids, and
  *   nemochonk-nano-95b get vision.
@@ -202,10 +202,10 @@ function splitList(value: string | undefined): string[] {
 // Thinking-capable families known to work through the gateway, plus the exact-ID
 // nemochonk-nano-95b override below. Other unmatched ids are registered as non-reasoning
 // and can be opted in with CHD_GATEWAY_REASONING_MODELS.
-//   qwen[-.]3 / 3.5 / 3.8 | deepseek(-...)-r1 | think(er) incl. rwkv-thinker | gemma-4
+//   qwen[-.]3 / 3.5 / 3.8 / 4 | deepseek(-...)-r1 | think(er) incl. rwkv-thinker | gemma-4
 //   gpt-oss | minimax-m2 | kimi(-k2) | glm-4.5 / glm-4.6 / glm-5.x | hermes | nova | command-a | internlm
 const REASONING_MODEL_PATTERN =
-	/qwen[-_.]?3|deepseek[-\w.]*r1|think|gemma-?4|gpt-oss|minimax[-_.]?m2|kimi|glm[-_.]?4[-_.]?[56]|glm[-_.]?5|hermes|nova|command-a|internlm/i;
+	/qwen[-_.]?[34]|deepseek[-\w.]*r1|think|gemma-?4|gpt-oss|minimax[-_.]?m2|kimi|glm[-_.]?4[-_.]?[56]|glm[-_.]?5|hermes|nova|command-a|internlm/i;
 
 function supportsReasoning(id: string): boolean {
 	const lower = id.toLowerCase();
@@ -219,9 +219,22 @@ function supportsReasoning(id: string): boolean {
 }
 
 // Backends that accept OpenAI-style graded `reasoning_effort`; capabilities are model-specific.
-// nemochonk-nano-95b accepts none/low/high/max, while medium is rejected and hidden.
-// Opt other ids in with CHD_GATEWAY_EFFORT_MODELS.
-const EFFORT_MODEL_PATTERN = /glm[-_.]?5/i;
+// nemochonk-nano-95b accepts none/low/high/max, while medium is rejected and hidden. Qwen4
+// accepts none/low/high/xhigh. Opt other ids in with CHD_GATEWAY_EFFORT_MODELS.
+const EFFORT_MODEL_PATTERN = /glm[-_.]?5|qwen[-_.]?4/i;
+
+// Per-family effort maps for graded-effort backends. glm-5.x accepts none/low/medium/high/max;
+// nemochonk-nano-95b accepts none/low/high/max and rejects medium; Qwen4 accepts
+// none/low/high/xhigh — no medium, minimal or max. null hides a level the backend cannot express.
+function effortLevelMap(id: string) {
+	if (/qwen[-_.]?4/i.test(id)) {
+		return { off: "none", minimal: null, low: "low", medium: null, high: "high", xhigh: "xhigh", max: null } as const;
+	}
+	if (id === "nemochonk-nano-95b") {
+		return { off: "none", minimal: null, low: "low", medium: null, high: "high", xhigh: null, max: "max" } as const;
+	}
+	return { off: "none", minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: "max" } as const;
+}
 
 function supportsGradedEffort(id: string): boolean {
 	const lower = id.toLowerCase();
@@ -266,20 +279,11 @@ function toChatModel(id: string, baseUrl: string): ProviderModelConfig {
 	if (!reasoning) return model;
 	if (supportsGradedEffort(id)) {
 		// Graded-effort backend: pi's default "openai" thinking format sends top-level
-		// reasoning_effort; off maps to "none". nemochonk-nano-95b accepts none/low/high/max,
-		// rejects medium, and hides minimal/xhigh; other graded-effort models keep their
-		// existing medium mapping.
+		// reasoning_effort; off maps to "none". Levels with no backend equivalent stay
+		// hidden (null); see effortLevelMap for the per-family level sets.
 		return {
 			...model,
-			thinkingLevelMap: {
-				off: "none",
-				minimal: null,
-				low: "low",
-				medium: id === "nemochonk-nano-95b" ? null : "medium",
-				high: "high",
-				xhigh: null,
-				max: "max",
-			} as const,
+			thinkingLevelMap: effortLevelMap(id),
 			compat: {
 				supportsDeveloperRole: false,
 				supportsReasoningEffort: true,
