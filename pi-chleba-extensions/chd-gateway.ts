@@ -49,11 +49,18 @@
  * max_model_len of 1_048_576 tokens.
  */
 import type { Api, Credential, Model, OAuthCredentials, OAuthLoginCallbacks } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ProviderModelConfig, readStoredCredential } from "@earendil-works/pi-coding-agent";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:11435/v1";
+const STARTUP_MODELS_TIMEOUT_MS = 3_500;
 const MODELS_TIMEOUT_MS = 10_000;
 const DEFAULT_CONTEXT_WINDOW = 128_000;
+
+interface GatewayModelDescriptor {
+	id: string;
+	maxModelLen?: number;
+	visionEnabled?: boolean;
+}
 
 /**
  * Per-model context window overrides, in tokens, applied when the catalog is built. Exact model id
@@ -159,18 +166,25 @@ function refreshApiKey(credential: Credential | undefined): string | undefined {
 	return envKey === undefined || envKey === "" ? undefined : envKey;
 }
 
-/** Extract the model id from one entry of the OpenAI /models payload, if well-formed. */
-function modelId(row: unknown): string | undefined {
+/** Extract id and optional live metadata (max_model_len, vision_enabled) from one /models row. */
+function parseModelRow(row: unknown): GatewayModelDescriptor | undefined {
 	if (typeof row !== "object" || row === null) return undefined;
-	const id = (row as Record<string, unknown>).id;
-	return typeof id === "string" && id.length > 0 ? id : undefined;
+	const rec = row as Record<string, unknown>;
+	const id = rec.id;
+	if (typeof id !== "string" || id.length === 0) return undefined;
+	const maxModelLen =
+		typeof rec.max_model_len === "number" && Number.isFinite(rec.max_model_len) && rec.max_model_len > 0
+			? Math.round(rec.max_model_len)
+			: undefined;
+	const visionEnabled = typeof rec.vision_enabled === "boolean" ? rec.vision_enabled : undefined;
+	return { id, maxModelLen, visionEnabled };
 }
 
 /**
  * Parse the OpenAI {"data":[{"id": "..."}]} envelope. A top-level array is also accepted for
  * gateways that skip the envelope. Malformed payloads throw so pi keeps the previous catalog.
  */
-function parseModelIds(payload: unknown): string[] {
+function parseModelDescriptors(payload: unknown): GatewayModelDescriptor[] {
 	let rows: unknown[];
 	if (Array.isArray(payload)) {
 		rows = payload;
@@ -183,12 +197,12 @@ function parseModelIds(payload: unknown): string[] {
 	} else {
 		throw new Error("chd-gateway: /models returned an unexpected payload (expected {data:[{id}]} envelope)");
 	}
-	const ids = new Set<string>();
+	const byId = new Map<string, GatewayModelDescriptor>();
 	for (const row of rows) {
-		const id = modelId(row);
-		if (id !== undefined) ids.add(id);
+		const desc = parseModelRow(row);
+		if (desc !== undefined && !byId.has(desc.id)) byId.set(desc.id, desc);
 	}
-	return [...ids].sort();
+	return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
 /** Split a comma-separated env list into trimmed, lowercase entries. */
@@ -251,7 +265,7 @@ function supportsGradedEffort(id: string): boolean {
 //   qwen3.8 | qwen4 | glm
 const VISION_MODEL_PATTERN = /qwen[-_.]?3[-._]?8|qwen[-_.]?4|glm/i;
 
-function supportsVision(id: string): boolean {
+function supportsVision(id: string, liveVisionEnabled?: boolean): boolean {
 	const lower = id.toLowerCase();
 	if (splitList(process.env.CHD_GATEWAY_NON_VISION_MODELS).some((entry) => lower.includes(entry))) {
 		return false;
@@ -259,12 +273,16 @@ function supportsVision(id: string): boolean {
 	if (splitList(process.env.CHD_GATEWAY_VISION_MODELS).some((entry) => lower.includes(entry))) {
 		return true;
 	}
+	if (liveVisionEnabled !== undefined) {
+		return liveVisionEnabled;
+	}
 	return id === "nemochonk-nano-95b" || VISION_MODEL_PATTERN.test(lower);
 }
 
-function toChatModel(id: string, baseUrl: string): ProviderModelConfig {
+function toChatModel(descriptor: GatewayModelDescriptor, baseUrl: string): ProviderModelConfig {
+	const { id, maxModelLen, visionEnabled } = descriptor;
 	const reasoning = supportsReasoning(id);
-	const vision = supportsVision(id);
+	const vision = supportsVision(id, visionEnabled);
 	const defaultSamplingParams =
 		id === "nemochonk-nano-95b" ? { temperature: 1.0, top_p: 1.0, min_p: 0.005 } : undefined;
 	const model = {
@@ -275,7 +293,7 @@ function toChatModel(id: string, baseUrl: string): ProviderModelConfig {
 		reasoning,
 		input: (vision ? ["text", "image"] : ["text"]) as ("image" | "text")[],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		contextWindow: CONTEXT_WINDOW_OVERRIDES[id] ?? DEFAULT_CONTEXT_WINDOW,
+		contextWindow: maxModelLen ?? CONTEXT_WINDOW_OVERRIDES[id] ?? DEFAULT_CONTEXT_WINDOW,
 		maxTokens: 32_768,
 		...(defaultSamplingParams ? { samplingParams: defaultSamplingParams } : {}),
 	};
@@ -309,12 +327,40 @@ function toChatModel(id: string, baseUrl: string): ProviderModelConfig {
 	};
 }
 
-export default function (pi: ExtensionAPI): void {
+async function fetchGatewayModels(base: string, key: string, signal: AbortSignal): Promise<ProviderModelConfig[]> {
+	const response = await fetch(`${base}/models`, {
+		headers: { accept: "application/json", authorization: `Bearer ${key}` },
+		signal,
+	});
+	if (!response.ok) {
+		throw new Error(`chd-gateway: GET ${base}/models failed with HTTP ${response.status}`);
+	}
+	return parseModelDescriptors(await response.json()).map((desc) => toChatModel(desc, base));
+}
+
+export default async function (pi: ExtensionAPI): Promise<void> {
+	// Eagerly discover active models at startup (matching ollamamq.ts) so initial
+	// model selection, `pi --list-models`, and `/orch-model` immediately see the
+	// live chd-gateway catalog without waiting for a manual `/model` refresh.
+	const stored = readStoredCredential("chd-gateway");
+	const startupOAuth = stored?.type === "oauth" ? stored : undefined;
+	const startupKey = refreshApiKey(stored);
+	const startupBase = (startupOAuth !== undefined ? credentialBaseUrl(startupOAuth) : undefined) ?? resolveBaseUrl();
+	if (startupKey !== undefined) {
+		try {
+			lastModels = await fetchGatewayModels(startupBase, startupKey, AbortSignal.timeout(STARTUP_MODELS_TIMEOUT_MS));
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			console.warn(`[chd-gateway] startup discovery failed (${message}); will retry on refresh`);
+		}
+	}
+
 	pi.registerProvider("chd-gateway", {
 		name: "chd-gateway",
-		baseUrl: resolveBaseUrl(),
+		baseUrl: startupBase,
 		apiKey: "$CHD_GATEWAY_API_KEY",
 		api: "openai-completions",
+		models: lastModels ?? [],
 		oauth: {
 			name: "chd-gateway",
 			login: loginChdGateway,
@@ -323,8 +369,8 @@ export default function (pi: ExtensionAPI): void {
 			modifyModels: applyStoredGatewayUrl,
 		},
 		refreshModels: async (context) => {
-			// Cache-only initialization phase: republish the last fetched catalog (empty when nothing
-			// has been fetched yet, so nothing cached is lost) instead of wiping the model list.
+			// Cache-only initialization phase: republish the last fetched catalog (populated
+			// eagerly at startup above) instead of wiping the model list.
 			if (!context.allowNetwork) return lastModels ?? [];
 			const credential = context.credential?.type === "oauth" ? context.credential : undefined;
 			const key = refreshApiKey(context.credential);
@@ -335,14 +381,7 @@ export default function (pi: ExtensionAPI): void {
 				(credential !== undefined ? credentialBaseUrl(credential) : undefined) ??
 				(context.baseUrl ?? resolveBaseUrl()).replace(/\/+$/, "");
 			const signal = AbortSignal.any([context.signal, AbortSignal.timeout(MODELS_TIMEOUT_MS)]);
-			const response = await fetch(`${base}/models`, {
-				headers: { accept: "application/json", authorization: `Bearer ${key}` },
-				signal,
-			});
-			if (!response.ok) {
-				throw new Error(`chd-gateway: GET ${base}/models failed with HTTP ${response.status}`);
-			}
-			const models = parseModelIds(await response.json()).map((id) => toChatModel(id, base));
+			const models = await fetchGatewayModels(base, key, signal);
 			lastModels = models;
 			return models;
 		},
