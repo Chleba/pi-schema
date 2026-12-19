@@ -4,11 +4,15 @@
   "defaultProvider": "chd-gateway",
   "defaultModel": "nemochonk-nano-95b",
   "disabledProviders": [
-    "anthropic"
+    "anthropic",
+    "openai",
+    "openai-codex"
   ],
   "excludedModels": [
     "anthropic/*",
-    "*claude*"
+    "*claude*",
+    "openai/*",
+    "openai-codex/*"
   ],
   "schemaDecisions": {
     "enabled": true,
