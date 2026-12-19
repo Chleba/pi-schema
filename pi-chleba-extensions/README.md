@@ -27,10 +27,14 @@ compile step.
   endpoint at startup and registers them under the `lmstudio` provider. Server
   address is configurable via the `LMSTUDIO_BASE_URL` env var (default
   `http://192.168.1.74:1234/v1`).
-- **model-params** — `/params` slash command to set temperature, top_p, etc.
-  per model or globally. Config stored at `~/.pi/agent/model-params.json`.
-- **omarchy-system-theme** — Syncs pi's light/dark theme with the active
-  Omarchy desktop theme.
+- **model-profiles** — Replaces the legacy `model-params` + `sampling-params` extensions.
+  Loads `~/.pi/agent/model-profiles.json` (merged with `<cwd>/.pi/model-profiles.json`)
+  to configure per-model sampling parameters (including `temperature`, `top_p`, `min_p`),
+  per-role reasoning effort policies, model-specific orchestration prompt sets
+  (`~/.pi/agent/prompts/<set>/`), and Prompt Rewriter behavior. Exposes `/profile` and
+  `/params`. Also shared with `pi-orch-extension` so sub-agents inherit sampling params.
+- **omarchy-system-theme** — Syncs pi's light/dark theme (`chleba-light` / `chleba-dark`
+  by default) with the active Omarchy desktop theme.
 - **searxng** — Registers a `searxng_search` web-search tool backed by the
   user's local SearXNG instance (`SEARXNG_URL` env var, LAN default, with
   fallback engines and unresponsive-engine reporting).
@@ -152,33 +156,18 @@ Env vars (optional):
 | `LMSTUDIO_BASE_URL` | `http://192.168.1.74:1234/v1` |
 | `LMSTUDIO_API_KEY`  | `lm-studio`             |
 
-### model-params
+### model-profiles
 
 ```
-/params                        # show current params for active model
-/params temperature 0.6        # set global default
-/params m:qwen3.6-27b temperature 0.8  # set model-specific
-/params reset                  # clear all
-/params reset qwen3.6-27b      # clear model-specific
+/profile                                   # show active model profile, prompt set, sampling & effort policy
+/params                                    # show effective sampling params for active model
+/params min_p 0.005                        # set sampling param on active profile (or default)
+/params nemochonk-nano-95b temperature 1.0 # set sampling param on a named profile
+/params reset [profile]                    # clear default or named profile sampling params
 ```
 
-Config file: `~/.pi/agent/model-params.json`
-
-```json
-{
-  "default": {
-    "temperature": 0.6,
-    "top_p": 0.95
-  },
-  "models": {
-    "lmstudio/unsloth/qwen3.6-27b": {
-      "temperature": 0.8
-    }
-  }
-}
-```
-
-Model-specific params override the global defaults for the matching model.
+Config file: `~/.pi/agent/model-profiles.json` (versioned in `pi-config/model-profiles.json`).
+Prompt sets: `~/.pi/agent/prompts/<set>/*.md` (versioned in `pi-config/prompts/`).
 
 ### omarchy-system-theme
 

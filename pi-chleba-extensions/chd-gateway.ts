@@ -265,6 +265,8 @@ function supportsVision(id: string): boolean {
 function toChatModel(id: string, baseUrl: string): ProviderModelConfig {
 	const reasoning = supportsReasoning(id);
 	const vision = supportsVision(id);
+	const defaultSamplingParams =
+		id === "nemochonk-nano-95b" ? { temperature: 1.0, top_p: 1.0, min_p: 0.005 } : undefined;
 	const model = {
 		type: "chat" as const,
 		id,
@@ -275,6 +277,7 @@ function toChatModel(id: string, baseUrl: string): ProviderModelConfig {
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: CONTEXT_WINDOW_OVERRIDES[id] ?? DEFAULT_CONTEXT_WINDOW,
 		maxTokens: 32_768,
+		...(defaultSamplingParams ? { samplingParams: defaultSamplingParams } : {}),
 	};
 	if (!reasoning) return model;
 	if (supportsGradedEffort(id)) {

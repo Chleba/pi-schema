@@ -134,7 +134,12 @@ async function runAuthLoginCommand(args: string[]): Promise<number> {
 	const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
 	applyHttpProxySettings(settingsManager.getGlobalSettings().httpProxy);
 	configureHttpDispatcher(settingsManager.getHttpIdleTimeoutMs());
-	const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false, signal: AbortSignal.timeout(15_000) });
+	const modelRuntime = await ModelRuntime.create({
+		allowModelNetwork: false,
+		signal: AbortSignal.timeout(15_000),
+		disabledProviders: settingsManager.getDisabledProviders(),
+		excludedModels: settingsManager.getExcludedModels(),
+	});
 
 	const controller = new AbortController();
 	const interrupt = () => controller.abort();

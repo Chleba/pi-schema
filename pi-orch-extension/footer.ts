@@ -2,6 +2,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type Component, truncateToWidth, type TUI, visibleWidth } from "@earendil-works/pi-tui";
 
+import { resolvePromptSetName } from "./prompt-loader.ts";
 import {
 	clearFooterToolActivity,
 	getFooterTransientMood,
@@ -45,30 +46,38 @@ const MASCOT_PALETTES: Record<OrchFooterMascotMood, MascotPalette> = {
 };
 
 export function registerOrchFooter(pi: ExtensionAPI, state: OrchRuntimeState): void {
+	let footerComponent: OrchFooterComponent | undefined;
+
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) {
 			return;
 		}
 
-		ctx.ui.setFooter((tui, theme) => new OrchFooterComponent(tui, theme, ctx, pi, state));
+		ctx.ui.setFooter((tui, theme) => {
+			footerComponent = new OrchFooterComponent(tui, theme, ctx, pi, state);
+			return footerComponent;
+		});
 	});
 
 	pi.on("turn_start", async () => {
 		state.footer.turnHadError = false;
 		state.footer.transientMood = undefined;
 		state.footer.transientUntil = undefined;
+		footerComponent?.ensureAnimating();
 	});
 
 	pi.on("turn_end", async () => {
 		if (!state.footer.turnHadError) {
 			setFooterTransientMood(state, "success", 1200);
 		}
+		footerComponent?.ensureAnimating();
 	});
 
 	pi.on("tool_execution_start", async (event) => {
 		state.footer.transientMood = undefined;
 		state.footer.transientUntil = undefined;
 		setFooterToolActivity(state, event.toolName);
+		footerComponent?.ensureAnimating();
 	});
 
 	pi.on("tool_execution_end", async (event) => {
@@ -77,6 +86,7 @@ export function registerOrchFooter(pi: ExtensionAPI, state: OrchRuntimeState): v
 			state.footer.turnHadError = true;
 			setFooterTransientMood(state, "error", 1800);
 		}
+		footerComponent?.ensureAnimating();
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
@@ -85,6 +95,8 @@ export function registerOrchFooter(pi: ExtensionAPI, state: OrchRuntimeState): v
 		state.footer.lastToolName = undefined;
 		state.footer.transientMood = undefined;
 		state.footer.transientUntil = undefined;
+		footerComponent?.dispose();
+		footerComponent = undefined;
 		if (ctx.hasUI) {
 			ctx.ui.setFooter(undefined);
 		}
@@ -92,7 +104,7 @@ export function registerOrchFooter(pi: ExtensionAPI, state: OrchRuntimeState): v
 }
 
 class OrchFooterComponent implements Component {
-	private readonly intervalId: ReturnType<typeof setInterval>;
+	private intervalId: ReturnType<typeof setInterval> | null = null;
 
 	constructor(
 		private readonly tui: TUI,
@@ -101,12 +113,43 @@ class OrchFooterComponent implements Component {
 		private readonly pi: ExtensionAPI,
 		private readonly state: OrchRuntimeState,
 	) {
-		this.intervalId = setInterval(() => {
-			this.tui.requestRender();
-		}, FOOTER_ANIMATION_MS);
+		this.syncAnimationTimer();
+	}
+
+	/** Wake the animation loop when activity begins; stops itself once idle. */
+	ensureAnimating(): void {
+		this.syncAnimationTimer();
+		this.tui.requestRender();
+	}
+
+	private shouldAnimate(): boolean {
+		return resolveMascotMood(this.ctx, this.state) !== "idle";
+	}
+
+	private syncAnimationTimer(): void {
+		if (this.shouldAnimate()) {
+			if (!this.intervalId) {
+				this.intervalId = setInterval(() => {
+					this.tui.requestRender();
+					if (!this.shouldAnimate()) {
+						this.stopAnimationTimer();
+					}
+				}, FOOTER_ANIMATION_MS);
+			}
+		} else {
+			this.stopAnimationTimer();
+		}
+	}
+
+	private stopAnimationTimer(): void {
+		if (this.intervalId) {
+			clearInterval(this.intervalId);
+			this.intervalId = null;
+		}
 	}
 
 	render(width: number): string[] {
+		this.syncAnimationTimer();
 		const left = this.renderModelContext();
 		const right = this.renderMascot();
 		const leftWidth = visibleWidth(left);
@@ -126,7 +169,7 @@ class OrchFooterComponent implements Component {
 	}
 
 	dispose(): void {
-		clearInterval(this.intervalId);
+		this.stopAnimationTimer();
 	}
 
 	private renderModelContext(): string {
@@ -137,15 +180,35 @@ class OrchFooterComponent implements Component {
 		const totalContext = contextUsage?.contextWindow ?? this.ctx.model?.contextWindow;
 		const contextColor = getContextColor(contextUsage?.percent ?? null);
 
-		const parts = [this.theme.fg("muted", modelName)];
+		const parts = [this.theme.fg("text", modelName)];
 		if (thinkingLevel) {
-			parts.push(this.theme.fg("dim", " • "));
+			parts.push(this.theme.fg("dim", " · "));
 			parts.push(this.theme.fg(getThinkingLevelColor(thinkingLevel), thinkingLevel));
 		}
-		parts.push(this.theme.fg("dim", " • "));
+		const promptSet = resolvePromptSetName({
+			cwd: this.ctx.cwd,
+			model: this.ctx.model,
+			promptSetOverride: this.state.promptSetOverride,
+		});
+		if (promptSet && promptSet !== "_base") {
+			parts.push(this.theme.fg("dim", " · "));
+			parts.push(this.theme.fg("accent", promptSet));
+		}
+		parts.push(this.theme.fg("dim", " · "));
 		parts.push(this.theme.fg(contextColor, formatTokenCount(usedTokens)));
 		parts.push(this.theme.fg("dim", "/"));
 		parts.push(this.theme.fg(contextColor, formatTokenCount(totalContext)));
+		if (this.state.activeAsyncAgents > 0) {
+			parts.push(this.theme.fg("dim", " · "));
+			parts.push(this.theme.fg("accent", `${this.state.activeAsyncAgents} active`));
+		}
+		if (this.state.schemaVerifiedCount > 0 || this.state.schemaFailedCount > 0) {
+			parts.push(this.theme.fg("dim", " · "));
+			parts.push(this.theme.fg("success", `✓${this.state.schemaVerifiedCount}`));
+			if (this.state.schemaFailedCount > 0) {
+				parts.push(this.theme.fg("error", ` ✗${this.state.schemaFailedCount}`));
+			}
+		}
 		return parts.join("");
 	}
 
@@ -187,6 +250,10 @@ function resolveMascotMood(ctx: ExtensionContext, state: OrchRuntimeState): Orch
 		return "tool";
 	}
 
+	if (state.activeAsyncAgents > 0) {
+		return "worker";
+	}
+
 	if (!ctx.isIdle()) {
 		return "thinking";
 	}
@@ -209,7 +276,7 @@ function getAvailableThinkingLevels(model: Model<Api> | undefined): Array<Return
 	if (!model?.reasoning) {
 		return ["off"];
 	}
-	return ["off", "minimal", "low", "medium", "high", "xhigh"];
+	return ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 }
 
 function getThinkingLevelColor(
@@ -227,6 +294,7 @@ function getThinkingLevelColor(
 		case "high":
 			return "warning";
 		case "xhigh":
+		case "max":
 			return "error";
 	}
 }

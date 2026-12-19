@@ -11,8 +11,11 @@ those links.
 | Versioned file | Linked as (under `~/.pi/agent/`) |
 | -------------- | -------------------------------- |
 | `settings.json` | `settings.json` |
-| `model-params.json` | `model-params.json` |
+| `model-profiles.json` | `model-profiles.json` |
+| `prompts/` (whole dir) | `prompts` |
 | `orch/config.json` | `orch/config.json` |
+| `themes/chleba-dark.json` | `themes/chleba-dark.json` |
+| `themes/chleba-light.json` | `themes/chleba-light.json` |
 | `themes/omarchy-system.json` | `themes/omarchy-system.json` |
 | `skills/` (whole dir) | `skills` |
 | `extensions-disabled/` (whole dir) | `extensions-disabled` |
@@ -35,8 +38,8 @@ Active extensions are versioned elsewhere in the repo and symlinked into
 
 | Extension | Repo location |
 | --------- | ------------- |
-| `ollamamq.ts`, `model-params.ts`, `omarchy-system-theme.ts`, `searxng.ts` | `../pi-chleba-extensions/` |
-| `sampling-params.ts` | `../packages/coding-agent/examples/extensions/sampling-params.ts` |
+| `ask.ts`, `chd-gateway.ts`, `ollamamq.ts`, `model-profiles.ts`, `omarchy-system-theme.ts`, `searxng.ts` | `../pi-chleba-extensions/` |
+| `orch` (whole dir) | `../pi-orch-extension/` |
 
 ## NOT versioned (on purpose)
 

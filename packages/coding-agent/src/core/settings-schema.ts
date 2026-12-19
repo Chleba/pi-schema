@@ -231,6 +231,33 @@ const SkillsInputSchema = Type.Union(
 	{ description: "Local skill file paths or directories." },
 );
 
+const SchemaDecisionsSettingsSchema = Type.Object(
+	{
+		enabled: Type.Optional(Type.Boolean({ description: "Enable Schema <plan>/<expected> decision tracking." })),
+		requireDeclarations: Type.Optional(
+			Type.Boolean({ description: "Require explicit <plan> and <expected> blocks before mutating tool batches." }),
+		),
+		escalationThreshold: Type.Optional(
+			Type.Number({
+				minimum: 0,
+				description: "Consecutive same-shape failures before escalating to a minimal reproducer (0 disables).",
+			}),
+		),
+		subagentTracking: Type.Optional(
+			Type.Boolean({ description: "Enable Schema decision tracking inside Orch worker sub-agents." }),
+		),
+		autoReviseWorkers: Type.Optional(
+			Type.Boolean({
+				description: "Allow failed Orch workers 1 automatic Schema self-revision pass before escalating.",
+			}),
+		),
+		worldModel: Type.Optional(
+			Type.Boolean({ description: "Maintain and inject the shared .pi/orch/world-model.md artifact." }),
+		),
+	},
+	{ additionalProperties: false },
+);
+
 export const SettingsSchema = Type.Object(
 	{
 		$schema: Type.Optional(Type.String({ description: "JSON Schema reference." })),
@@ -361,6 +388,18 @@ export const SettingsSchema = Type.Object(
 				description: "Model patterns for cycling, in the same format as the --models CLI flag.",
 			}),
 		),
+		disabledProviders: Type.Optional(
+			Type.Array(Type.String(), {
+				description: "Provider IDs excluded from model selection, catalog refresh, and login.",
+			}),
+		),
+		excludedModels: Type.Optional(
+			Type.Array(Type.String(), {
+				description:
+					"Case-insensitive glob patterns excluding matching models from selection (matched against id and provider/id).",
+			}),
+		),
+		schemaDecisions: Type.Optional(SchemaDecisionsSettingsSchema),
 		defaultTools: Type.Optional(
 			Type.Array(Type.String(), {
 				description:
@@ -505,6 +544,7 @@ export type MermaidRenderingMode = NonNullable<Static<typeof MarkdownSettingsSch
 export interface MarkdownSettings extends Static<typeof MarkdownSettingsSchema> {}
 export interface WarningSettings extends Static<typeof WarningSettingsSchema> {}
 export interface NoticeSettings extends Static<typeof NoticeSettingsSchema> {}
+export interface SchemaDecisionsSettings extends Static<typeof SchemaDecisionsSettingsSchema> {}
 export type CodemodeMode = Static<typeof CodemodeModeSchema>;
 export interface CodemodeSettings extends Static<typeof CodemodeSettingsSchema> {}
 export type DefaultProjectTrust = NonNullable<SettingsInput["defaultProjectTrust"]>;

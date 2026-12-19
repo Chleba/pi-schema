@@ -834,11 +834,14 @@ export class AgentSession {
 	 * factory path are always the same implementation.
 	 */
 	private _installSchemaDecisionHooks(): void {
-		if (!isSchemaDecisionTrackingEnabled()) {
+		const schemaSettings = this.settingsManager.getSchemaDecisions();
+		if (!isSchemaDecisionTrackingEnabled(schemaSettings)) {
 			return;
 		}
 
 		const hooks = createSchemaDecisionHooks(this.sessionManager, {
+			requireDeclarations: schemaSettings?.requireDeclarations,
+			escalationThreshold: schemaSettings?.escalationThreshold,
 			onDecisionAppended: (entryId) => {
 				const entry = this.sessionManager.getDecision(entryId);
 				if (entry) {
@@ -1071,7 +1074,7 @@ export class AgentSession {
 	 * did not match reality. Returns {} when tracking is disabled.
 	 */
 	private _schemaDecisionPromptSections(): Record<string, string> {
-		if (!isSchemaDecisionTrackingEnabled()) return {};
+		if (!isSchemaDecisionTrackingEnabled(this.settingsManager.getSchemaDecisions())) return {};
 		const sections: Record<string, string> = {
 			schema_declaration_convention: SCHEMA_DECLARATION_CONVENTION,
 		};
@@ -2210,7 +2213,7 @@ export class AgentSession {
 		// signals). Plan/expected without tool calls is valid when the agent
 		// is genuinely done — it should not be forced to produce tool calls.
 		if (
-			isSchemaDecisionTrackingEnabled() &&
+			isSchemaDecisionTrackingEnabled(this.settingsManager.getSchemaDecisions()) &&
 			message.content.some((c) => c.type === "text") &&
 			!message.content.some((c) => c.type === "toolCall")
 		) {
@@ -3977,7 +3980,7 @@ export class AgentSession {
 		// `decisions` tool so the agent can explicitly query its own Timeline
 		// (the system-prompt digest only surfaces the most recent failures).
 		const schemaActiveExtras: string[] = [];
-		if (isSchemaDecisionTrackingEnabled()) {
+		if (isSchemaDecisionTrackingEnabled(this.settingsManager.getSchemaDecisions())) {
 			const decisionsDef = createDecisionsToolDefinition(this.sessionManager);
 			// The tool-definition map is typed at the loose ToolDefinition level
 			// (mirroring how createAllToolDefinitions results are stored via

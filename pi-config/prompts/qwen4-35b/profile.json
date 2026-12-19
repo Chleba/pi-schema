@@ -1,0 +1,9 @@
+{
+  "name": "qwen4-35b",
+  "description": "Concise, thinking-native orchestration prompt set for Qwen4-35B-A3B (supports off/low/high/xhigh effort).",
+  "recommendedSampling": {
+    "temperature": 0.7,
+    "top_p": 0.95
+  },
+  "supportedEfforts": ["off", "low", "high", "xhigh"]
+}

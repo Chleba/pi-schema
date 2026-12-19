@@ -1,0 +1,9 @@
+{
+  "name": "glm-5.3-flash",
+  "description": "Fast, balanced orchestration prompt set for the glm-5.3-flash family (500k context, off/low/medium/high/max effort).",
+  "recommendedSampling": {
+    "temperature": 0.8,
+    "top_p": 0.95
+  },
+  "supportedEfforts": ["off", "low", "medium", "high", "max"]
+}

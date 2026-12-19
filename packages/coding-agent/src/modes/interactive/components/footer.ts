@@ -213,7 +213,7 @@ export class FooterComponent implements Component {
 
 		// Schema badge on the left side of the stats line
 		let schemaBadge = "";
-		if (isSchemaDecisionTrackingEnabled()) {
+		if (isSchemaDecisionTrackingEnabled(this.session.settingsManager.getSchemaDecisions())) {
 			schemaBadge = theme.bold(theme.fg("accent", "schema"));
 		}
 

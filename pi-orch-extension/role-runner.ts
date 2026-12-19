@@ -32,6 +32,14 @@ import type {
 } from "./mission-types.ts";
 import { buildSharedStatePromptSection } from "./mission-state.ts";
 import { loadOrchRolePrompt } from "./prompt-loader.ts";
+import {
+	clampEffortForModel,
+	type EffortLevel,
+	projectProfileSamplingOntoModel,
+	resolveModelProfile,
+	resolveRoleEffort,
+} from "../pi-chleba-extensions/lib/model-profile-loader.ts";
+import { formatWorldModelPromptSection } from "./world-model.ts";
 import { createTinyFishToolDefinition, TINYFISH_TOOL_NAME } from "./tinyfish.ts";
 import {
 	createParallelSearchToolDefinition,
@@ -772,9 +780,23 @@ async function getOrCreateOrchSubagentSession(request: OrchSubagentRequest, mode
 }
 
 async function createFreshOrchSubagentSession(request: OrchSubagentRequest, model: Model<Api>): Promise<OrchSubagentSession> {
-	const rolePrompt = await loadOrchRolePrompt(request.role);
+	const profile = resolveModelProfile(model, request.cwd);
+	const requestedEffort = (request.thinkingLevel as EffortLevel | undefined) ?? resolveRoleEffort(profile, request.role);
+	const clampedEffort = clampEffortForModel(model, requestedEffort);
+	const projectedModel = projectProfileSamplingOntoModel(model, profile, clampedEffort);
+	const rolePrompt = await loadOrchRolePrompt(request.role, { cwd: request.cwd, model: projectedModel });
+	const worldModelSection = await formatWorldModelPromptSection(request.cwd);
 	const settingsManager = SettingsManager.inMemory({
 		compaction: { enabled: false },
+		...(request.role === "worker"
+			? {
+					schemaDecisions: {
+						enabled: true,
+						requireDeclarations: true,
+						escalationThreshold: 2,
+					},
+				}
+			: {}),
 	});
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: request.cwd,
@@ -784,16 +806,16 @@ async function createFreshOrchSubagentSession(request: OrchSubagentRequest, mode
 		noSkills: true,
 		noPromptTemplates: true,
 		noThemes: true,
-		systemPromptOverride: (base) => [rolePrompt, base].filter(Boolean).join("\n\n"),
+		systemPromptOverride: (base) => [rolePrompt, worldModelSection, base].filter(Boolean).join("\n\n"),
 	});
 	await resourceLoader.reload();
 
 	const { session } = await createAgentSession({
 		cwd: request.cwd,
-		model,
+		model: projectedModel,
 		modelRegistry: request.modelRegistry,
 		resourceLoader,
-		thinkingLevel: request.thinkingLevel,
+		thinkingLevel: (clampedEffort ?? request.thinkingLevel) as OrchSubagentRequest["thinkingLevel"],
 		customTools: getRoleToolOverrides(request),
 		sessionManager: SessionManager.inMemory(request.cwd),
 		settingsManager,
@@ -871,6 +893,11 @@ function resolveConfiguredModel(
 	modelId: string,
 	role: OrchRoleName,
 ): Model<Api> {
+	if (provider === "inherit" || modelId === "inherit") {
+		const available = modelRegistry.getAvailable();
+		if (available.length > 0) return available[0];
+		throw new Error(`No available authenticated model for Orch ${role} (configured as inherit).`);
+	}
 	const model = modelRegistry.find(provider, modelId);
 	if (!model) {
 		throw new Error(`Orch ${role} model not found: ${provider}/${modelId}`);

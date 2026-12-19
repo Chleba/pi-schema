@@ -1,0 +1,10 @@
+{
+  "name": "nemochonk-nano",
+  "description": "Tailored for nemochonk-nano-95b following HF Mistral Nemochonk prompting tips (explicit task/format/constraints, few-shot examples, step+tool decomposition, low/high/max effort, temp=1.0 top_p=1.0 min_p=0.005).",
+  "recommendedSampling": {
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "min_p": 0.005
+  },
+  "supportedEfforts": ["off", "low", "high", "max"]
+}

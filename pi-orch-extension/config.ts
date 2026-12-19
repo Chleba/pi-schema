@@ -66,6 +66,10 @@ export type OrchConfig = {
 	workerIsolation: OrchWorkerIsolation;
 	livePanels: OrchLivePanels;
 	maxLinesPerBox: number;
+	maxPeerMessagesPerAgent: number;
+	wakeupCoalesceMs: number;
+	autoReviseWorkers: boolean;
+	promptSet: string;
 	subagentTimeouts: OrchSubagentTimeouts;
 };
 
@@ -78,6 +82,10 @@ export type OrchConfigOverrides = {
 	workerIsolation?: OrchWorkerIsolation;
 	livePanels?: OrchLivePanels;
 	maxLinesPerBox?: number;
+	maxPeerMessagesPerAgent?: number;
+	wakeupCoalesceMs?: number;
+	autoReviseWorkers?: boolean;
+	promptSet?: string;
 	subagentTimeouts?: Partial<OrchSubagentTimeouts>;
 };
 
@@ -135,6 +143,9 @@ export const ORCH_CONFIG_KEYS = [
 	"workerIsolation",
 	"livePanels",
 	"maxLinesPerBox",
+	"maxPeerMessagesPerAgent",
+	"wakeupCoalesceMs",
+	"promptSet",
 	"subagentTimeouts.promptMs",
 	"subagentTimeouts.recoveryPromptMs",
 	"subagentTimeouts.hardCeilingMs",
@@ -264,6 +275,18 @@ export const ORCH_CONFIG_KEY_INFO: Record<
 		description: "Maximum body lines shown per live sub-agent panel box (1-20)",
 		valueType: "number",
 	},
+	"maxPeerMessagesPerAgent": {
+		description: "Maximum direct peer-to-peer messages one sub-agent may send (default 12)",
+		valueType: "number",
+	},
+	"wakeupCoalesceMs": {
+		description: "Burst coalescing window in ms for non-urgent main-agent wakeups (default 350)",
+		valueType: "number",
+	},
+	"promptSet": {
+		description: 'Default orchestration prompt set ("auto" matches model profile, or a dir name in ~/.pi/agent/prompts/)',
+		valueType: "string",
+	},
 	"subagentTimeouts.promptMs": {
 		description: "Timeout in milliseconds for sub-agent prompt calls (default 300000 = 5 min)",
 		valueType: "number",
@@ -353,28 +376,28 @@ const PROJECT_PATH_KEYS: Array<keyof OrchPathConfig> = [
 const DEFAULT_ORCH_CONFIG: OrchConfig = {
 	roles: {
 		orchestrator: {
-			provider: "anthropic",
-			model: "claude-opus-4-5",
+			provider: "inherit",
+			model: "inherit",
 		},
 		worker: {
-			provider: "anthropic",
-			model: "claude-sonnet-4-5",
+			provider: "inherit",
+			model: "inherit",
 		},
 		validator: {
-			provider: "anthropic",
-			model: "claude-sonnet-4-5",
+			provider: "inherit",
+			model: "inherit",
 		},
 		smart_friend: {
-			provider: "anthropic",
-			model: "claude-opus-4-7",
+			provider: "inherit",
+			model: "inherit",
 		},
 		research: {
-			provider: "anthropic",
-			model: "claude-sonnet-4-5",
+			provider: "inherit",
+			model: "inherit",
 		},
 		plan_codebase: {
-			provider: "anthropic",
-			model: "claude-sonnet-4-5",
+			provider: "inherit",
+			model: "inherit",
 		},
 	},
 	tokenThresholds: {
@@ -390,10 +413,14 @@ const DEFAULT_ORCH_CONFIG: OrchConfig = {
 		plansDir: ".pi/orch/plans",
 	},
 	cmuxVisibility: "auto",
-	maxParallelWorkers: 2,
+	maxParallelWorkers: 4,
 	workerIsolation: "shared-cwd",
 	livePanels: "on",
 	maxLinesPerBox: 5,
+	maxPeerMessagesPerAgent: 12,
+	wakeupCoalesceMs: 350,
+	autoReviseWorkers: true,
+	promptSet: "auto",
 	subagentTimeouts: {
 		promptMs: 300_000,
 		recoveryPromptMs: 120_000,
@@ -500,6 +527,12 @@ export function getEffectiveOrchConfigValue(config: OrchConfig, key: OrchConfigK
 			return config.livePanels;
 		case "maxLinesPerBox":
 			return config.maxLinesPerBox;
+		case "maxPeerMessagesPerAgent":
+			return config.maxPeerMessagesPerAgent;
+		case "wakeupCoalesceMs":
+			return config.wakeupCoalesceMs;
+		case "promptSet":
+			return config.promptSet;
 		case "subagentTimeouts.promptMs":
 			return config.subagentTimeouts.promptMs;
 		case "subagentTimeouts.recoveryPromptMs":
@@ -847,6 +880,36 @@ function normalizeOrchConfigOverrides(
 		}
 	}
 
+	const maxPeerVal = value.maxPeerMessagesPerAgent;
+	if (maxPeerVal !== undefined) {
+		const n = getPositiveNumberValue(maxPeerVal, `${label}.maxPeerMessagesPerAgent`, warnings);
+		if (n !== undefined) overrides.maxPeerMessagesPerAgent = Math.round(n);
+	}
+
+	const coalesceVal = value.wakeupCoalesceMs;
+	if (coalesceVal !== undefined) {
+		if (typeof coalesceVal === "number" && Number.isFinite(coalesceVal) && coalesceVal >= 0) {
+			overrides.wakeupCoalesceMs = Math.round(coalesceVal);
+		} else {
+			warnings.push(`${label}.wakeupCoalesceMs must be a non-negative number.`);
+		}
+	}
+
+	const autoReviseVal = value.autoReviseWorkers;
+	if (autoReviseVal !== undefined) {
+		if (typeof autoReviseVal === "boolean") {
+			overrides.autoReviseWorkers = autoReviseVal;
+		} else {
+			warnings.push(`${label}.autoReviseWorkers must be a boolean.`);
+		}
+	}
+
+	const promptSetVal = value.promptSet;
+	if (promptSetVal !== undefined) {
+		const ps = getStringValue(promptSetVal, `${label}.promptSet`, warnings);
+		if (ps !== undefined) overrides.promptSet = ps;
+	}
+
 	const subagentTimeoutsValue = value.subagentTimeouts;
 	if (subagentTimeoutsValue !== undefined) {
 		if (!isRecord(subagentTimeoutsValue)) {
@@ -1046,6 +1109,18 @@ function applyOrchConfigOverrides(base: OrchConfig, overrides: OrchConfigOverrid
 	if (overrides.maxLinesPerBox !== undefined) {
 		next.maxLinesPerBox = overrides.maxLinesPerBox;
 	}
+	if (overrides.maxPeerMessagesPerAgent !== undefined) {
+		next.maxPeerMessagesPerAgent = overrides.maxPeerMessagesPerAgent;
+	}
+	if (overrides.wakeupCoalesceMs !== undefined) {
+		next.wakeupCoalesceMs = overrides.wakeupCoalesceMs;
+	}
+	if (overrides.autoReviseWorkers !== undefined) {
+		next.autoReviseWorkers = overrides.autoReviseWorkers;
+	}
+	if (overrides.promptSet !== undefined) {
+		next.promptSet = overrides.promptSet;
+	}
 	if (overrides.subagentTimeouts?.promptMs !== undefined) {
 		next.subagentTimeouts.promptMs = overrides.subagentTimeouts.promptMs;
 	}
@@ -1215,6 +1290,15 @@ function setValueInOverrides(overrides: OrchConfigOverrides, key: OrchConfigKey,
 			return;
 		case "maxLinesPerBox":
 			overrides.maxLinesPerBox = clampOrchMaxLinesPerBox(value as number);
+			return;
+		case "maxPeerMessagesPerAgent":
+			overrides.maxPeerMessagesPerAgent = Math.round(value as number);
+			return;
+		case "wakeupCoalesceMs":
+			overrides.wakeupCoalesceMs = Math.round(value as number);
+			return;
+		case "promptSet":
+			overrides.promptSet = value as string;
 			return;
 		case "subagentTimeouts.promptMs":
 			overrides.subagentTimeouts ??= {};

@@ -124,6 +124,10 @@ export interface CreateModelRuntimeOptions {
 	signal?: AbortSignal;
 	/** Skip initial catalog and availability refresh. Static models remain available. */
 	refreshOnCreate?: boolean;
+	/** Provider IDs excluded from composition, availability checks, and model selection. */
+	disabledProviders?: readonly string[];
+	/** Case-insensitive glob patterns excluding matching models from selection (matched against id and provider/id). */
+	excludedModels?: readonly string[];
 }
 
 export interface ModelRuntimeAuthOverrides extends AuthOperationOptions {
@@ -155,6 +159,14 @@ export class CredentialSynchronizationError extends Error {
 	}
 }
 
+function compileModelExclusionPattern(pattern: string): RegExp {
+	const escaped = pattern
+		.trim()
+		.replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+		.replace(/\*/g, ".*");
+	return new RegExp(`^${escaped}$`, "i");
+}
+
 function mergeHeaders(
 	base: ProviderHeaders | undefined,
 	override: ProviderHeaders | undefined,
@@ -184,6 +196,8 @@ export class ModelRuntime implements Models {
 	private readonly compositionErrors = new Map<string, string>();
 	private readonly modelsPath: string | undefined;
 	private readonly modelNetworkEnabled: boolean;
+	private disabledProviders: ReadonlySet<string>;
+	private excludedModelMatchers: readonly RegExp[];
 	private config: ModelConfig;
 	private snapshot: ModelRuntimeSnapshot = {
 		all: [],
@@ -207,11 +221,18 @@ export class ModelRuntime implements Models {
 		modelsStore: ModelsStore,
 		providers: readonly Provider[],
 		modelNetworkEnabled: boolean,
+		disabledProviders: readonly string[] = [],
+		excludedModels: readonly string[] = [],
 	) {
 		this.credentials = credentials;
 		this.config = config;
 		this.modelsPath = modelsPath;
 		this.modelNetworkEnabled = modelNetworkEnabled;
+		this.disabledProviders = new Set(disabledProviders.map((id) => id.trim().toLowerCase()).filter(Boolean));
+		this.excludedModelMatchers = excludedModels
+			.map((pattern) => pattern.trim())
+			.filter(Boolean)
+			.map(compileModelExclusionPattern);
 		this.defaultBuiltins = new Map(providers.map((provider) => [provider.id, provider]));
 		for (const [providerId, provider] of this.defaultBuiltins) this.builtins.set(providerId, provider);
 		this.models = createModels({ credentials, modelsStore });
@@ -252,6 +273,8 @@ export class ModelRuntime implements Models {
 			modelsStore,
 			providers,
 			process.env.PI_OFFLINE === undefined,
+			options.disabledProviders,
+			options.excludedModels,
 		);
 		runtime.configureRadiusProviders();
 		runtime.rebuildProviders();
@@ -301,8 +324,36 @@ export class ModelRuntime implements Models {
 		]);
 	}
 
+	/** Update provider/model exclusion filters at runtime and rebuild the model snapshot. */
+	setModelFilters(filters: { disabledProviders?: readonly string[]; excludedModels?: readonly string[] }): void {
+		this.disabledProviders = new Set(
+			(filters.disabledProviders ?? []).map((id) => id.trim().toLowerCase()).filter(Boolean),
+		);
+		this.excludedModelMatchers = (filters.excludedModels ?? [])
+			.map((pattern) => pattern.trim())
+			.filter(Boolean)
+			.map(compileModelExclusionPattern);
+		this.rebuildProviders();
+	}
+
+	private isProviderDisabled(providerId: string): boolean {
+		return this.disabledProviders.has(providerId.toLowerCase());
+	}
+
+	private isModelExcluded(model: { provider: string; id: string }): boolean {
+		if (this.isProviderDisabled(model.provider)) return true;
+		if (this.excludedModelMatchers.length === 0) return false;
+		const fullRef = `${model.provider}/${model.id}`;
+		return this.excludedModelMatchers.some((regex) => regex.test(model.id) || regex.test(fullRef));
+	}
+
 	/** Returns the provider without virtual models, or undefined when only virtual models define it. */
 	private recomposeProvider(providerId: string): Provider | undefined {
+		if (this.isProviderDisabled(providerId)) {
+			this.compositionErrors.delete(providerId);
+			this.models.deleteProvider(providerId);
+			return undefined;
+		}
 		const provider = this.composeProvider(providerId);
 		const virtualModels = [...(this.virtualModels.get(providerId)?.values() ?? [])].map((entry) => entry.model);
 		if (virtualModels.length > 0) this.models.setProvider(withVirtualModels(providerId, provider, virtualModels));
@@ -338,7 +389,7 @@ export class ModelRuntime implements Models {
 	}
 
 	private updateModelSnapshot(): void {
-		const all = [...this.models.getModels()];
+		const all = [...this.models.getModels()].filter((model) => !this.isModelExcluded(model));
 		this.snapshot = {
 			...this.snapshot,
 			all,
@@ -368,8 +419,8 @@ export class ModelRuntime implements Models {
 				.map(([providerId]) => providerId),
 		);
 		this.snapshot = {
-			all: [...this.models.getModels()],
-			available: [...available],
+			all: [...this.models.getModels()].filter((model) => !this.isModelExcluded(model)),
+			available: [...available].filter((model) => !this.isModelExcluded(model)),
 			configuredProviders,
 			storedProviders: new Set(credentials.map((entry) => entry.providerId)),
 			auth,
@@ -418,12 +469,11 @@ export class ModelRuntime implements Models {
 			}
 			if (credential) storedProviders.add(providerId);
 			else storedProviders.delete(providerId);
-			const all = [...this.models.getModels()];
+			const all = [...this.models.getModels()].filter((model) => !this.isModelExcluded(model));
 			const availableById = new Map(
-				[...this.snapshot.available.filter((model) => model.provider !== providerId), ...available].map((model) => [
-					`${model.provider}\0${model.id}`,
-					model,
-				]),
+				[...this.snapshot.available.filter((model) => model.provider !== providerId), ...available]
+					.filter((model) => !this.isModelExcluded(model))
+					.map((model) => [`${model.provider}\0${model.id}`, model]),
 			);
 			this.snapshot = {
 				all,
@@ -454,11 +504,12 @@ export class ModelRuntime implements Models {
 	}
 
 	getModels(providerId?: string): readonly Model<Api>[] {
-		return this.models.getModels(providerId);
+		return this.models.getModels(providerId).filter((model) => !this.isModelExcluded(model));
 	}
 
 	getModel(providerId: string, modelId: string): Model<Api> | undefined {
-		return this.models.getModel(providerId, modelId);
+		const model = this.models.getModel(providerId, modelId);
+		return model && !this.isModelExcluded(model) ? model : undefined;
 	}
 
 	getModelsOfType<TType extends ModelType>(type: TType, providerId?: string): readonly ModelTypeMap[TType][] {
@@ -497,7 +548,9 @@ export class ModelRuntime implements Models {
 		if (providerId) {
 			const errorSeq = ++this.availabilityErrorSeq;
 			try {
-				const available = await this.models.getAvailable(providerId, options);
+				const available = (await this.models.getAvailable(providerId, options)).filter(
+					(model) => !this.isModelExcluded(model),
+				);
 				if (errorSeq === this.availabilityErrorSeq) this.availabilityError = undefined;
 				return available;
 			} catch (error) {

@@ -202,6 +202,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const agentDir = options.agentDir ? resolvePath(options.agentDir) : getDefaultAgentDir();
 	let resourceLoader = options.resourceLoader;
 
+	const settingsManager = options.settingsManager ?? SettingsManager.create(cwd, agentDir);
 	const authPath = options.agentDir ? join(agentDir, "auth.json") : undefined;
 	const modelsPath = options.agentDir ? join(agentDir, "models.json") : undefined;
 	let modelRuntime = options.modelRuntime;
@@ -209,10 +210,14 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		modelRuntime = options.modelRegistry.getModelRuntime();
 	}
 	if (!modelRuntime) {
-		modelRuntime = await ModelRuntime.create({ authPath, modelsPath });
+		modelRuntime = await ModelRuntime.create({
+			authPath,
+			modelsPath,
+			disabledProviders: settingsManager.getDisabledProviders(),
+			excludedModels: settingsManager.getExcludedModels(),
+		});
 	}
 
-	const settingsManager = options.settingsManager ?? SettingsManager.create(cwd, agentDir);
 	const sessionManager = options.sessionManager ?? SessionManager.create(cwd, getDefaultSessionDir(cwd, agentDir));
 
 	if (!resourceLoader) {

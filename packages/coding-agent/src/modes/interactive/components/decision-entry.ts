@@ -36,16 +36,20 @@ export class DecisionEntryComponent extends Box implements Component {
 	private updateDisplay(): void {
 		this.clear();
 
-		const outcomeLabel = this.entry.outcome ? ` [${this.entry.outcome}]` : " [pending]";
-		const label = theme.fg("warning", `\x1b[1m[decision]${outcomeLabel}\x1b[22m`);
-		this.addChild(new Text(label, 0, 0));
-		this.addChild(new Spacer(1));
+		const outcome = this.entry.outcome;
+		const outcomeColor = outcome === "success" ? "success" : outcome === "failure" ? "error" : "warning";
+		const outcomeIcon = outcome === "success" ? "✓" : outcome === "failure" ? "✗" : "◐";
+		const outcomeLabel = outcome ? ` ${outcome}` : " pending";
+		const header =
+			theme.fg(outcomeColor, theme.bold(`${outcomeIcon} [decision:${outcomeLabel}]`)) +
+			" " +
+			theme.fg("muted", this.entry.label);
+		this.addChild(new Text(header, 0, 0));
 
 		if (this.expanded) {
+			this.addChild(new Spacer(1));
 			const lines: string[] = [];
 
-			lines.push(`**${this.entry.label}**`);
-			lines.push("");
 			lines.push(`**Plan:** ${this.entry.plan.slice(0, 500)}`);
 
 			if (this.entry.expected !== this.entry.plan) {
@@ -68,13 +72,11 @@ export class DecisionEntryComponent extends Box implements Component {
 				}),
 			);
 		} else {
-			const planPreview = this.entry.plan.slice(0, 80);
+			const planPreview = this.entry.plan.replace(/\s+/g, " ").trim().slice(0, 88);
 			this.addChild(
 				new Text(
 					theme.fg("customMessageText", planPreview) +
-						" (" +
-						theme.fg("dim", keyText("app.tools.expand")) +
-						theme.fg("customMessageText", " to expand)"),
+						theme.fg("dim", ` (${keyText("app.tools.expand")} to expand)`),
 					0,
 					0,
 				),

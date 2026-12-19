@@ -19,6 +19,7 @@ import type {
 	NoticeSettings,
 	PackageSource,
 	QuietStartup,
+	SchemaDecisionsSettings,
 	SessionShareDestination,
 	Settings,
 	ThinkingBudgetsSettings,
@@ -44,6 +45,7 @@ export type {
 	ProviderRetrySettings,
 	QuietStartup,
 	RetrySettings,
+	SchemaDecisionsSettings,
 	SessionShareDestination,
 	Settings,
 	TerminalSettings,
@@ -1357,6 +1359,30 @@ export class SettingsManager {
 
 	getEnabledModels(): string[] | undefined {
 		return this.settings.enabledModels;
+	}
+
+	getDisabledProviders(): string[] | undefined {
+		return this.settings.disabledProviders;
+	}
+
+	setDisabledProviders(providers: string[] | undefined): void {
+		this.globalSettings.disabledProviders = providers;
+		this.markModified("disabledProviders");
+		this.save();
+	}
+
+	getExcludedModels(): string[] | undefined {
+		return this.settings.excludedModels;
+	}
+
+	setExcludedModels(patterns: string[] | undefined): void {
+		this.globalSettings.excludedModels = patterns;
+		this.markModified("excludedModels");
+		this.save();
+	}
+
+	getSchemaDecisions(): SchemaDecisionsSettings | undefined {
+		return this.settings.schemaDecisions;
 	}
 
 	/** The resolved `defaultTools` selection, or undefined when no settings layer sets it. */

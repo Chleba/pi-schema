@@ -92,6 +92,17 @@ export type OrchRuntimeState = {
 	footer: OrchFooterRuntimeState;
 	lastSessionStartReason?: string;
 	lastSessionStartedAt?: string;
+	/** Session-level prompt set override (`undefined` or `"auto"` matches model profile). */
+	promptSetOverride?: string;
+	/** Short summary of the most recent Prompt Rewriter run for footer/status display. */
+	lastRevampSummary?: string;
+	/** Number of currently running or waiting_reply async sub-agents. */
+	activeAsyncAgents: number;
+	/** Schema verified / failed counts for async sub-agent micro-tasks. */
+	schemaVerifiedCount: number;
+	schemaFailedCount: number;
+	/** Live async supervisor instance (typed loosely here to avoid circular imports). */
+	supervisor?: { getActiveCount(): number; getSchemaStats(): { verified: number; failed: number }; listSnapshots(): unknown[] };
 };
 
 export function createRuntimeState(): OrchRuntimeState {
@@ -107,6 +118,9 @@ export function createRuntimeState(): OrchRuntimeState {
 			toolActive: false,
 			turnHadError: false,
 		},
+		activeAsyncAgents: 0,
+		schemaVerifiedCount: 0,
+		schemaFailedCount: 0,
 	};
 }
 
@@ -223,8 +237,8 @@ export function setRuntimeTodos(
 	}
 
 	const allCompleted = normalizedTodos.length > 0 && completedCount === normalizedTodos.length;
-	if (normalizedTodos.length > 0 && !allCompleted && inProgressCount !== 1) {
-		throw new Error("TodoWrite requires exactly one in_progress todo unless all todos are completed.");
+	if (normalizedTodos.length > 0 && !allCompleted && inProgressCount < 1) {
+		throw new Error("TodoWrite requires at least one in_progress todo unless all todos are completed.");
 	}
 
 	state.todos = normalizedTodos;

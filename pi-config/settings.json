@@ -1,11 +1,25 @@
 {
-  "lastChangelogVersion": "1.8.0",
-  "theme": "dark",
-  "defaultProvider": "ollamamq",
-  "defaultModel": "glm-5.3-flash",
+  "lastChangelogVersion": "1.10.0",
+  "theme": "chleba-dark",
+  "defaultProvider": "chd-gateway",
+  "defaultModel": "nemochonk-nano-95b",
+  "disabledProviders": [
+    "anthropic"
+  ],
+  "excludedModels": [
+    "anthropic/*",
+    "*claude*"
+  ],
+  "schemaDecisions": {
+    "enabled": true,
+    "requireDeclarations": true,
+    "escalationThreshold": 2,
+    "subagentTracking": true,
+    "autoReviseWorkers": true,
+    "worldModel": true
+  },
   "packages": [
     "npm:pi-playwright",
-    "npm:pi-orch-extension",
     "npm:pi-hermes-memory",
     "npm:pi-annotate"
   ],

@@ -252,7 +252,7 @@ export class SubagentLivePanelComponent implements Component {
 	private readonly runs = new Map<string, LiveRunState>();
 	private readonly tui: TUI;
 	private readonly getMaxLinesPerBox: () => number;
-	private readonly intervalId: ReturnType<typeof setInterval>;
+	private intervalId: ReturnType<typeof setInterval> | null = null;
 	private readonly unsubscribe: () => void;
 
 	constructor(tui: TUI, getMaxLinesPerBox: () => number) {
@@ -260,12 +260,35 @@ export class SubagentLivePanelComponent implements Component {
 		this.getMaxLinesPerBox = getMaxLinesPerBox;
 		this.unsubscribe = subscribeSubagentPanelEvents((event) => {
 			applySubagentPanelEvent(this.runs, event);
+			this.syncTickTimer();
 			this.tui.requestRender();
 		});
-		this.intervalId = setInterval(() => {
-			pruneFinishedRuns(this.runs, Date.now());
-			this.tui.requestRender();
-		}, PANEL_TICK_MS);
+	}
+
+	private syncTickTimer(): void {
+		if (this.runs.size > 0) {
+			if (!this.intervalId) {
+				this.intervalId = setInterval(() => {
+					const before = this.runs.size;
+					pruneFinishedRuns(this.runs, Date.now());
+					if (this.runs.size === 0) {
+						this.stopTickTimer();
+					}
+					if (before > 0 || this.runs.size > 0) {
+						this.tui.requestRender();
+					}
+				}, PANEL_TICK_MS);
+			}
+		} else {
+			this.stopTickTimer();
+		}
+	}
+
+	private stopTickTimer(): void {
+		if (this.intervalId) {
+			clearInterval(this.intervalId);
+			this.intervalId = null;
+		}
 	}
 
 	render(width: number): string[] {
@@ -277,7 +300,7 @@ export class SubagentLivePanelComponent implements Component {
 	}
 
 	dispose(): void {
-		clearInterval(this.intervalId);
+		this.stopTickTimer();
 		this.unsubscribe();
 	}
 }

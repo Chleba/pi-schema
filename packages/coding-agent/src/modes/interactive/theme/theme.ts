@@ -1081,21 +1081,20 @@ export function getMarkdownTheme(): MarkdownTheme {
 		strikethrough: (text: string) => theme.strikethrough(text),
 		highlightCode,
 		planBlock: (content: string) => {
-			const border = theme.fg("planBorder", `┌─[ PLAN ]─${"─".repeat(Math.max(0, content.length + 10 - 8))}┐`);
-			const lines = content.split("\n");
-			const bodyLines = lines.map((line) => theme.fg("planBorder", "│ ") + line);
-			const footer = theme.fg("planBorder", `└${"─".repeat(border.length - 2)}┘`);
-			return [border, ...bodyLines, footer].join("\n");
+			const header = `${theme.fg("planBorder", "▎")} ${theme.bold(theme.fg("planLabel", "PLAN"))}`;
+			const bodyLines = content
+				.trim()
+				.split("\n")
+				.map((line) => `${theme.fg("planBorder", "▎")} ${theme.fg("text", line)}`);
+			return [header, ...bodyLines].join("\n");
 		},
 		expectedBlock: (content: string) => {
-			const border = theme.fg(
-				"expectedBorder",
-				`┌─[ EXPECTED ]─${"─".repeat(Math.max(0, content.length + 12 - 11))}┐`,
-			);
-			const lines = content.split("\n");
-			const bodyLines = lines.map((line) => theme.fg("expectedBorder", "│ ") + line);
-			const footer = theme.fg("expectedBorder", `└${"─".repeat(border.length - 2)}┘`);
-			return [border, ...bodyLines, footer].join("\n");
+			const header = `${theme.fg("expectedBorder", "▎")} ${theme.bold(theme.fg("expectedLabel", "EXPECTED"))}`;
+			const bodyLines = content
+				.trim()
+				.split("\n")
+				.map((line) => `${theme.fg("expectedBorder", "▎")} ${theme.fg("text", line)}`);
+			return [header, ...bodyLines].join("\n");
 		},
 	};
 }

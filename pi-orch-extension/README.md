@@ -2,7 +2,26 @@
 
 Orch is a multi-agent orchestration extension for Pi.
 
-It adds:
+## Orch v2 Highlights (Async Parallel + Model Prompt Sets + Schema Contracts)
+
+- **Non-blocking parallel orchestration (`agent_spawn`, `agent_message`, `agent_status`, `agent_kill`, `task_board`)**:
+  - `agent_spawn` launches 1..N short-task sub-agents asynchronously and returns immediately so the main agent stays talkative and responsive while sub-agents work in the background.
+  - Global disjoint `paths` enforcement prevents concurrent workers from colliding across separate spawns.
+- **Direct inter-agent messaging (`AgentBus` + `send_message`)**:
+  - Sub-agents message `"main"` (e.g., blocking `question` pauses edits and wakes `main` immediately) AND message sibling agents directly by `agentId` (`maxPeerMessagesPerAgent`, default `12`, with duplicate/cycle suppression).
+  - Burst coalescing (`wakeupCoalesceMs`, default `350ms`) batches concurrent completions into one reactive wakeup turn via `pi.sendMessage(..., { triggerTurn: true })`.
+  - Inspect bus traffic anytime with `/orch-mail` or `.pi/orch/runs/<bootId>/bus.jsonl`.
+- **Model-specific prompt sets (`~/.pi/agent/prompts/<set>/`)**:
+  - Auto-selected per model from `~/.pi/agent/model-profiles.json` (`nemochonk-nano`, `qwen4-35b`, `glm-5.3-flash`, `_base`), overridable live via `/prompt-set [auto|<name>]` or `<cwd>/.pi/prompts/<set>/`.
+  - Supports `{{include:../_base/<file>.md}}` and `{{var}}` interpolation.
+- **Auto Prompt Rewriter & Self-Preparing Dynamic Agents (`orch_revamp_prompt`, `/revamp`)**:
+  - Automatically revamps complex user prompts (and drops quick prompts to `low` effort) per model profile; tailored for `nemochonk-nano-95b` (clear task/format/constraints, few-shot examples, explicit step+tool decomposition, per-request `low`/`high`/`max` effort, `temperature=1.0`, `top_p=1.0`, `min_p=0.005`).
+- **Schema `<plan>`/`<expected>` micro-task contracts & Shared World Model**:
+  - Workers run with Schema decision tracking active, optional deterministic `verifyCommand` certification (zero LLM cost), 1 automatic Schema self-revision on failure (`autoReviseWorkers: true`), and escalation + `.pi/orch/world-model.md` (`world_model_update`) updates on persistent failure.
+
+## Legacy & Goal-Mode Capabilities
+
+It also includes:
 
 - interactive orchestrator behavior during normal chat
 - a Claude Code-like `TodoWrite` checklist for the main Pi orchestrator

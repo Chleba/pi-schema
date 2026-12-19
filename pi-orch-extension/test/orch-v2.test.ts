@@ -1,0 +1,208 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Api, Model } from "@earendil-works/pi-ai";
+import { describe, expect, it } from "vitest";
+
+import {
+	applyProfileSamplingToPayload,
+	clampEffortForModel,
+	projectProfileSamplingOntoModel,
+	resolveModelProfile,
+} from "../../pi-chleba-extensions/lib/model-profile-loader.ts";
+import { AgentBus, type AgentMail, formatMailDigestForMain } from "../agent-bus.ts";
+import { loadOrchRolePromptDetailed } from "../prompt-loader.ts";
+import {
+	formatRevampedSystemInjection,
+	isQuickLatencyPrompt,
+	parseRevampedPromptSpec,
+	shouldAutoRevampPrompt,
+} from "../prompt-rewriter.ts";
+import { createRuntimeState, setRuntimeTodos } from "../runtime.ts";
+import { appendWorldModelEntry, formatWorldModelPromptSection } from "../world-model.ts";
+
+function makeNemochonkModel(): Model<Api> {
+	return {
+		id: "nemochonk-nano-95b",
+		name: "nemochonk-nano-95b",
+		api: "openai-completions",
+		provider: "chd-gateway",
+		baseUrl: "http://127.0.0.1:11435/v1",
+		reasoning: true,
+		input: ["text", "image"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 1_048_576,
+		maxTokens: 32_768,
+		thinkingLevelMap: {
+			off: "none",
+			minimal: null,
+			low: "low",
+			medium: null,
+			high: "high",
+			xhigh: null,
+			max: "max",
+		},
+	} as Model<Api>;
+}
+
+describe("Orch v2 — Model Profiles, Prompt Sets, Rewriter, AgentBus & World Model", () => {
+	it("applies temperature, top_p, and min_p to openai-completions payloads and projects onto Model", () => {
+		const model = makeNemochonkModel();
+		const payload: Record<string, unknown> = { model: model.id, messages: [] };
+		applyProfileSamplingToPayload(payload, "openai-completions", {
+			temperature: 1.0,
+			top_p: 1.0,
+			min_p: 0.005,
+		});
+		expect(payload.temperature).toBe(1.0);
+		expect(payload.top_p).toBe(1.0);
+		expect(payload.min_p).toBe(0.005);
+
+		const profile = resolveModelProfile(model);
+		const projected = projectProfileSamplingOntoModel(model, {
+			...profile,
+			samplingParams: { temperature: 1.0, top_p: 1.0, min_p: 0.005 },
+		});
+		expect(projected.samplingParams).toEqual({ temperature: 1.0, top_p: 1.0, min_p: 0.005 });
+	});
+
+	it("clamps unsupported thinking effort levels per model thinkingLevelMap", () => {
+		const nemo = makeNemochonkModel();
+		expect(clampEffortForModel(nemo, "low")).toBe("low");
+		expect(clampEffortForModel(nemo, "max")).toBe("max");
+		// medium and xhigh are null on nemochonk-nano-95b
+		expect(clampEffortForModel(nemo, "medium")).toBe("high");
+		expect(clampEffortForModel(nemo, "xhigh")).toBe("max");
+	});
+
+	it("classifies auto-revamp complexity and parses RevampedPromptSpec clamping efforts", () => {
+		expect(shouldAutoRevampPrompt("yes", "complex", 36)).toBe(false);
+		expect(shouldAutoRevampPrompt("/reload", "complex", 36)).toBe(false);
+		expect(isQuickLatencyPrompt("what time is it?", 36)).toBe(true);
+		expect(
+			shouldAutoRevampPrompt(
+				"Refactor the retry loop in auth.ts and add unit tests for timeout exhaustion",
+				"complex",
+				36,
+			),
+		).toBe(true);
+
+		const nemo = makeNemochonkModel();
+		const spec = parseRevampedPromptSpec(
+			JSON.stringify({
+				taskType: "agentic_multi_step",
+				recommendedEffort: "xhigh",
+				systemAddendum: "Fix retry loop and run unit tests.",
+				fewShotExamples: [{ input: "edit retry", output: "<plan>x</plan><expected>y</expected>" }],
+				decomposedSteps: [
+					{
+						id: "step-1",
+						role: "explorer",
+						goal: "Find retry.ts",
+						detail: "Locate retry loop",
+						tools: ["grep", "read"],
+						paths: [],
+						effort: "low",
+						plan: "Search auth/",
+						expected: "Exact file paths",
+						dependsOn: [],
+					},
+				],
+				revampedUserPrompt: "1. Find retry.ts 2. Fix loop 3. Run tests",
+			}),
+			"fix retry",
+			nemo,
+			"nemochonk-nano",
+			"high",
+		);
+
+		expect(spec.recommendedEffort).toBe("max"); // xhigh clamped to max
+		expect(spec.decomposedSteps[0].role).toBe("plan_codebase"); // explorer normalized
+		expect(formatRevampedSystemInjection(spec)).toContain("Pre-Decomposed Short Tasks");
+	});
+
+	it("supports multiple concurrent in_progress todos in runtime state", () => {
+		const state = createRuntimeState();
+		const todos = setRuntimeTodos(state, [
+			{ content: "Worker 1: theme tokens", status: "in_progress" },
+			{ content: "Worker 2: model filters", status: "in_progress" },
+			{ content: "Final check", status: "pending" },
+		]);
+		expect(todos.filter((t) => t.status === "in_progress")).toHaveLength(2);
+	});
+
+	it("delivers direct peer messages up to cap, suppresses duplicates, and flushes questions immediately", async () => {
+		const woken: Array<{ envelopes: AgentMail[]; urgent: boolean }> = [];
+		const deliveredPeers: AgentMail[] = [];
+
+		const bus = new AgentBus({
+			maxPeerMessagesPerAgent: 12,
+			wakeupCoalesceMs: 5000,
+			onWakeMain: (envelopes, urgent) => woken.push({ envelopes, urgent }),
+			onDeliverToAgent: async (envelope) => {
+				deliveredPeers.push(envelope);
+				return { delivered: true };
+			},
+		});
+
+		// Direct peer delivery works (>6 allowed up to 12)
+		for (let i = 1; i <= 8; i++) {
+			const res = await bus.send({
+				from: "explorer-1",
+				to: "worker-1",
+				kind: "update",
+				body: `Found symbol #${i} at src/file${i}.ts:${i * 10}`,
+			});
+			expect(res.ok).toBe(true);
+		}
+		expect(deliveredPeers).toHaveLength(8);
+
+		// Duplicate message suppressed
+		const dup = await bus.send({
+			from: "explorer-1",
+			to: "worker-1",
+			kind: "update",
+			body: "Found symbol #1 at src/file1.ts:10",
+		});
+		expect(dup.ok).toBe(false);
+		expect(dup.reason).toContain("Duplicate");
+
+		// Question to main flushes immediately with urgent=true
+		await bus.send({
+			from: "worker-1",
+			to: "main",
+			kind: "question",
+			body: "Should timeout=0 disable timeouts?",
+		});
+		expect(woken).toHaveLength(1);
+		expect(woken[0].urgent).toBe(true);
+		expect(formatMailDigestForMain(woken[0].envelopes)).toContain("worker-1 -> main [question]");
+
+		bus.dispose();
+	});
+
+	it("writes and formats shared world model safely across concurrent appends", async () => {
+		const tmp = mkdtempSync(join(tmpdir(), "orch-world-model-"));
+		try {
+			await Promise.all([
+				appendWorldModelEntry(tmp, "verified_facts", "ModelRuntime lives in packages/coding-agent/src/core/model-runtime.ts", "explorer-1"),
+				appendWorldModelEntry(tmp, "verified_facts", "ModelRuntime lives in packages/coding-agent/src/core/model-runtime.ts", "explorer-2"),
+				appendWorldModelEntry(tmp, "ruled_out", "Editing models.generated.ts breaks upstream syncs", "worker-1"),
+			]);
+			const section = await formatWorldModelPromptSection(tmp);
+			expect(section).toContain("## Verified Facts");
+			expect(section).toContain("## Ruled-Out Hypotheses");
+			// Deduplicated across explorer-1 and explorer-2
+			expect(section.match(/ModelRuntime lives in/g)).toHaveLength(1);
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	it("loads prompts cleanly with fallback resolution", async () => {
+		const loaded = await loadOrchRolePromptDetailed("orchestrator", {
+			model: makeNemochonkModel(),
+		});
+		expect(loaded.content.length).toBeGreaterThan(50);
+	});
+});

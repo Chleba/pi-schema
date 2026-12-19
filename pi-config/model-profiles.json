@@ -1,0 +1,145 @@
+{
+  "defaultPromptSet": "_base",
+  "defaultEffortPolicy": {
+    "quick": "low",
+    "standard": "high",
+    "complex": "max",
+    "byRole": {
+      "explorer": "low",
+      "plan_codebase": "low",
+      "research": "low",
+      "prompt_rewriter": "low",
+      "orchestrator": "high",
+      "worker": "high",
+      "validator": "max",
+      "advisor": "max",
+      "smart_friend": "max"
+    }
+  },
+  "defaultPromptRewriter": {
+    "mode": "complex",
+    "rewriterModel": "inherit",
+    "rewriterEffort": "low",
+    "includeFewShot": true,
+    "decomposeSteps": true,
+    "minPromptCharsForAuto": 48,
+    "selfPrepareAgentTasks": true
+  },
+  "profiles": {
+    "nemochonk-nano-95b": {
+      "match": [
+        "nemochonk-nano-95b",
+        "nemochonk-nano*",
+        "*/nemochonk-nano*"
+      ],
+      "promptSet": "nemochonk-nano",
+      "samplingParams": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "min_p": 0.005
+      },
+      "effortPolicy": {
+        "quick": "low",
+        "standard": "high",
+        "complex": "max",
+        "byRole": {
+          "explorer": "low",
+          "plan_codebase": "low",
+          "research": "low",
+          "prompt_rewriter": "low",
+          "orchestrator": "high",
+          "worker": "high",
+          "validator": "max",
+          "advisor": "max",
+          "smart_friend": "max"
+        }
+      },
+      "promptRewriter": {
+        "mode": "complex",
+        "rewriterModel": "inherit",
+        "rewriterEffort": "low",
+        "includeFewShot": true,
+        "decomposeSteps": true,
+        "minPromptCharsForAuto": 36,
+        "selfPrepareAgentTasks": true
+      },
+      "notes": "HF Mistral Nemochonk-Nano tips: explicit system task/format/constraints, few-shot structured examples, explicit step+tool decomposition, per-request effort (low/high/max), temp=1.0 top_p=1.0 min_p=0.005."
+    },
+    "qwen4-35b": {
+      "match": [
+        "Qwen4-35B-A3B",
+        "qwen4-35b*",
+        "*/Qwen4-35B*",
+        "*/qwen4-35b*"
+      ],
+      "promptSet": "qwen4-35b",
+      "samplingParams": {
+        "temperature": 0.7,
+        "top_p": 0.95
+      },
+      "effortPolicy": {
+        "quick": "low",
+        "standard": "high",
+        "complex": "xhigh",
+        "byRole": {
+          "explorer": "low",
+          "plan_codebase": "low",
+          "research": "low",
+          "prompt_rewriter": "low",
+          "orchestrator": "high",
+          "worker": "high",
+          "validator": "xhigh",
+          "advisor": "xhigh",
+          "smart_friend": "xhigh"
+        }
+      },
+      "promptRewriter": {
+        "mode": "complex",
+        "rewriterModel": "inherit",
+        "rewriterEffort": "low",
+        "includeFewShot": false,
+        "decomposeSteps": true,
+        "minPromptCharsForAuto": 64,
+        "selfPrepareAgentTasks": true
+      },
+      "notes": "Qwen4-35B-A3B: concise direct prompts, supports off/low/high/xhigh effort."
+    },
+    "glm-5.3-flash": {
+      "match": [
+        "glm-5.3-flash*",
+        "*/glm-5.3-flash*"
+      ],
+      "promptSet": "glm-5.3-flash",
+      "samplingParams": {
+        "temperature": 0.8,
+        "top_p": 0.95
+      },
+      "effortPolicy": {
+        "quick": "low",
+        "standard": "medium",
+        "complex": "high",
+        "byRole": {
+          "explorer": "low",
+          "plan_codebase": "low",
+          "research": "low",
+          "prompt_rewriter": "low",
+          "orchestrator": "medium",
+          "worker": "high",
+          "validator": "high",
+          "advisor": "max",
+          "smart_friend": "max"
+        }
+      },
+      "promptRewriter": {
+        "mode": "complex",
+        "rewriterModel": "inherit",
+        "rewriterEffort": "low",
+        "includeFewShot": false,
+        "decomposeSteps": true,
+        "minPromptCharsForAuto": 80,
+        "selfPrepareAgentTasks": true
+      },
+      "notes": "GLM-5.3-flash family: 500k context, fast parallel execution, graded off/low/medium/high/max effort."
+    }
+  }
+}

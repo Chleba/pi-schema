@@ -434,12 +434,12 @@ function classifyOutcome(
 }
 
 function buildRevisionSummary(plan: DecisionPlanId, actual: string): string {
-	return `Decision "${plan.label}" failed. Expected success but encountered errors.Actual outcome: ${actual}`;
+	return `Decision "${plan.label}" failed. Expected success but encountered errors. Actual outcome: ${actual}`;
 }
 
 /** Stub summary embedded in the `AfterToolBatchResult.revision` for declaration-missing batches. */
 function buildDeclarationRequiredSummary(plan: DecisionPlanId): string {
-	return `Decision "${plan.label}" was rejected: mutating batches must carry an explicit <plan>...</plan> + <expected>...</expected> declaration. none was found.`;
+	return `Decision "${plan.label}" was rejected: mutating batches must carry an explicit <plan>...</plan> + <expected>...</expected> declaration; none was found.`;
 }
 
 /** Full revision prompt injected into context when a mutating batch was sent without a declaration. */
@@ -455,8 +455,8 @@ function buildDeclarationRequiredMessage(): string {
 		"",
 		"Re-issue your previous tool calls WITH these tags in the same response. Example:",
 		"",
-		"  <plan>Read src/file.ts to find the type definition</plan>",
-		"  <expected>The read tool succeeds and returns the file contents</expected>",
+		"  <plan>Edit src/file.ts to fix the return type annotation</plan>",
+		"  <expected>The edit succeeds and typecheck exits 0</expected>",
 		"  [your tool calls here]",
 		"",
 		"Do NOT declare and then wait. Declare AND include the tool calls in this one response.",

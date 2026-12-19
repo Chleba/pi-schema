@@ -88,18 +88,28 @@ mkdir -p "$AGENT_DIR"
 
 # --- versioned config: pi-config/* -> $AGENT_DIR ---
 link_into_agent "$REPO_ROOT/pi-config/settings.json"              "$AGENT_DIR/settings.json"
-link_into_agent "$REPO_ROOT/pi-config/model-params.json"          "$AGENT_DIR/model-params.json"
+link_into_agent "$REPO_ROOT/pi-config/model-profiles.json"        "$AGENT_DIR/model-profiles.json"
+link_into_agent "$REPO_ROOT/pi-config/prompts"                    "$AGENT_DIR/prompts"
 link_into_agent "$REPO_ROOT/pi-config/orch/config.json"           "$AGENT_DIR/orch/config.json"
+link_into_agent "$REPO_ROOT/pi-config/themes/chleba-dark.json"    "$AGENT_DIR/themes/chleba-dark.json"
+link_into_agent "$REPO_ROOT/pi-config/themes/chleba-light.json"   "$AGENT_DIR/themes/chleba-light.json"
 link_into_agent "$REPO_ROOT/pi-config/themes/omarchy-system.json" "$AGENT_DIR/themes/omarchy-system.json"
 link_into_agent "$REPO_ROOT/pi-config/skills"                     "$AGENT_DIR/skills"
 link_into_agent "$REPO_ROOT/pi-config/extensions-disabled"        "$AGENT_DIR/extensions-disabled"
 
 # --- extensions versioned in this repo -> $AGENT_DIR/extensions ---
+link_into_agent "$REPO_ROOT/pi-chleba-extensions/ask.ts"          "$AGENT_DIR/extensions/ask.ts"
+link_into_agent "$REPO_ROOT/pi-chleba-extensions/chd-gateway.ts"  "$AGENT_DIR/extensions/chd-gateway.ts"
 link_into_agent "$REPO_ROOT/pi-chleba-extensions/ollamamq.ts"     "$AGENT_DIR/extensions/ollamamq.ts"
-link_into_agent "$REPO_ROOT/pi-chleba-extensions/model-params.ts" "$AGENT_DIR/extensions/model-params.ts"
+link_into_agent "$REPO_ROOT/pi-chleba-extensions/model-profiles.ts" "$AGENT_DIR/extensions/model-profiles.ts"
 link_into_agent "$REPO_ROOT/pi-chleba-extensions/omarchy-system-theme.ts" "$AGENT_DIR/extensions/omarchy-system-theme.ts"
 link_into_agent "$REPO_ROOT/pi-chleba-extensions/searxng.ts"      "$AGENT_DIR/extensions/searxng.ts"
-link_into_agent "$REPO_ROOT/packages/coding-agent/examples/extensions/sampling-params.ts" "$AGENT_DIR/extensions/sampling-params.ts"
+link_into_agent "$REPO_ROOT/pi-orch-extension"                    "$AGENT_DIR/extensions/orch"
+
+# Clean up retired legacy symlinks (replaced by model-profiles.ts + model-profiles.json)
+rm -f "$AGENT_DIR/model-params.json" \
+      "$AGENT_DIR/extensions/model-params.ts" \
+      "$AGENT_DIR/extensions/sampling-params.ts"
 
 # auth.json is deliberately not versioned (secrets) — warn if it is missing.
 if [[ ! -f "$AGENT_DIR/auth.json" ]]; then

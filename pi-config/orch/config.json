@@ -1,24 +1,36 @@
 {
   "roles": {
+    "orchestrator": {
+      "provider": "inherit",
+      "model": "inherit"
+    },
     "worker": {
-      "provider": "chd-gateway",
-      "model": "glm-5.3-flash"
+      "provider": "inherit",
+      "model": "inherit"
     },
     "validator": {
-      "provider": "chd-gateway",
-      "model": "glm-5.3-flash"
+      "provider": "inherit",
+      "model": "inherit"
     },
     "smart_friend": {
-      "provider": "chd-gateway",
-      "model": "glm-5.3-flash"
+      "provider": "inherit",
+      "model": "inherit"
     },
     "research": {
-      "provider": "chd-gateway",
-      "model": "glm-5.3-flash"
+      "provider": "inherit",
+      "model": "inherit"
     },
     "plan_codebase": {
-      "provider": "chd-gateway",
-      "model": "glm-5.3-flash"
+      "provider": "inherit",
+      "model": "inherit"
     }
-  }
+  },
+  "maxParallelWorkers": 4,
+  "workerIsolation": "shared-cwd",
+  "maxPeerMessagesPerAgent": 12,
+  "wakeupCoalesceMs": 350,
+  "autoReviseWorkers": true,
+  "promptSet": "auto",
+  "livePanels": "on",
+  "maxLinesPerBox": 4
 }

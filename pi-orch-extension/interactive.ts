@@ -7,7 +7,7 @@ import { ORCH_TOOL_NAMES, ORCH_WIDGET_IDS } from "./constants.ts";
 import { SubagentLivePanelComponent } from "./live-panels.ts";
 import { formatElapsed, LOADING_VERBS, SPINNER_FRAME_MS, VERB_ROTATE_MS } from "./loading.ts";
 import type { DelegationBuffer, DelegationEventKind } from "./mission-types.ts";
-import { loadOrchRolePrompt } from "./prompt-loader.ts";
+import { loadOrchRolePromptDetailed } from "./prompt-loader.ts";
 import { runVisiblePiSubagentInCmux } from "./cmux-pi-runner.ts";
 import { spawnOrchSubagent, spawnOrchSubagentWithStallRecovery, type OrchSubagentOutputSource, type OrchSubagentRequest, type OrchSubagentResult, type OrchSubagentStreamEvent } from "./role-runner.ts";
 import type { OrchRuntimeState } from "./runtime.ts";
@@ -584,49 +584,29 @@ export function registerInteractiveOrch(pi: ExtensionAPI, state: OrchRuntimeStat
 	pi.on("before_agent_start", async (event, ctx) => {
 		state.configState = await loadOrchConfig(ctx.cwd);
 		const config = state.configState.merged;
-		const orchestratorPrompt = await loadOrchRolePrompt("orchestrator");
+		const effectivePromptSet =
+			state.promptSetOverride ?? (config.promptSet !== "auto" ? config.promptSet : undefined);
+		const loadedPrompt = await loadOrchRolePromptDetailed("orchestrator", {
+			cwd: ctx.cwd,
+			model: ctx.model,
+			promptSetOverride: effectivePromptSet,
+			vars: {
+				maxParallelWorkers: config.maxParallelWorkers,
+			},
+		});
+
+		const activeAgentsSummary =
+			state.activeAsyncAgents > 0
+				? `Active background sub-agents right now: ${state.activeAsyncAgents} (use \`agent_status\` to inspect or \`agent_message\` to steer/reply; do NOT poll in a loop).`
+				: "No background sub-agents currently running.";
+
 		const interactivePrompt = [
-			orchestratorPrompt,
-			"# Orch Interactive Mode",
-			"You are the main Pi agent and Orch's default interactive orchestrator.",
-			"Stay conversational and keep the user in the loop.",
-			"For multi-step tasks, use TodoWrite to keep a short live checklist and maintain statuses as work progresses.",
-			"",
-			"## MANDATORY DELEGATION RULES",
-			"",
-			"You MUST delegate non-trivial tasks to Orch sub-agents. The main context must stay lean — working directly bloats context, degrades future decisions, and wastes tokens.",
-			"",
-			"### When you MUST delegate:",
-			"- Any task that needs multi-file codebase inspection or factual context gathering → orch_delegate role=plan_codebase",
-			"- Any task that writes or edits code → orch_delegate role=worker",
-			"- Any task that needs web, docs, or API research → orch_delegate role=research",
-			"- Any task that needs independent review or validation → orch_delegate role=validator",
-			"- Any task where you are stuck or low-confidence → orch_smart_friend",
-			"- Multiple read-only intelligence tasks at once → orch_parallel with plan_codebase or research roles",
-			"- Multiple independent implementation tasks with disjoint file scopes → orch_parallel_workers",
-			"",
-			"### When you MAY work directly:",
-			"- Answering a quick factual question from your existing knowledge",
-			"- Reading a single known file for immediate context (under ~50 lines)",
-			"- Making a trivial one-line fix that requires no research or multi-file understanding",
-			"",
-			"### NEVER:",
-			"- NEVER do broad codebase sweeps or multi-file inspection in the main context. Use orch_delegate role=plan_codebase instead.",
-			"- NEVER read multiple files in the main context when a factual plan_codebase pass would do. Delegate first.",
-			"- NEVER edit more than one file directly. If a task touches multiple files, delegate to a worker.",
-			"- NEVER do web research in the main context. Use orch_delegate role=research or tinyfish instead.",
-			"- NEVER skip delegation because the task 'seems small'. At long context, your judgment degrades — delegate anyway.",
-			"",
-			"### Delegation guidance:",
-			`Use ${ORCH_TOOL_NAMES.delegate} role=worker for focused implementation. Always delegate code changes to a worker unless it is a trivial one-liner.`,
-			`Use ${ORCH_TOOL_NAMES.delegate} role=validator for independent review after a worker completes.`,
-			`Use ${ORCH_TOOL_NAMES.delegate} role=plan_codebase for read-only inspection of requested files/areas and factual context summaries only. Do not ask it for bug hunting, feature discovery/proposals, recommendations, architectural judgment, risk analysis unless explicitly requested, implementation planning, or worker-task planning.`,
-			`Use ${ORCH_TOOL_NAMES.delegate} role=research for general web, docs, current-info, Context7, Parallel, TinyFish, and documentation research.`,
-			"Use orch_parallel to run multiple read-only sub-agents concurrently — only plan_codebase and research roles. Use orch_parallel_workers for independent write tasks with disjoint file scopes; other writes require sequential orch_delegate.",
-			`Use ${ORCH_TOOL_NAMES.smartFriend} when you are genuinely stuck and need a read-only advisor.`,
-			"Do not spawn or request an orchestrator sub-agent for orchestration. The main Pi agent is already the orchestrator.",
-			"Do not silently switch into autonomous goal mode. Full autonomous execution only begins when the user explicitly invokes /orch goal.",
-			`Configured Orch sub-agent models: worker=${config.roles.worker.provider}/${config.roles.worker.model}, validator=${config.roles.validator.provider}/${config.roles.validator.model}, smart_friend=${config.roles.smart_friend.provider}/${config.roles.smart_friend.model}, research=${config.roles.research.provider}/${config.roles.research.model}, plan_codebase=${config.roles.plan_codebase.provider}/${config.roles.plan_codebase.model}.`,
+			loadedPrompt.content,
+			`# Orch v2 Live Session Context (promptSet=${loadedPrompt.promptSet})`,
+			activeAgentsSummary,
+			"Preferred non-blocking parallel tools: `agent_spawn` (launch 1..N short tasks immediately), `agent_message` (reply/steer/follow-up), `agent_status`, `agent_kill`, `task_board`, `orch_revamp_prompt`.",
+			"Legacy synchronous tools (`orch_delegate`, `orch_parallel`, `orch_parallel_workers`) remain available only when you explicitly need a blocking call; prefer `agent_spawn` so you stay talkative and parallel.",
+			`Configured Orch role models: worker=${config.roles.worker.provider}/${config.roles.worker.model}, validator=${config.roles.validator.provider}/${config.roles.validator.model}, smart_friend=${config.roles.smart_friend.provider}/${config.roles.smart_friend.model}, research=${config.roles.research.provider}/${config.roles.research.model}, plan_codebase=${config.roles.plan_codebase.provider}/${config.roles.plan_codebase.model} (maxParallelWorkers=${config.maxParallelWorkers}, maxPeerMessagesPerAgent=${config.maxPeerMessagesPerAgent}).`,
 		].join("\n\n");
 
 		return {
