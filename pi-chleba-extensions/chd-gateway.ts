@@ -41,7 +41,8 @@
  * - CHD_GATEWAY_EFFORT_MODELS: force graded reasoning_effort ON; otherwise glm-5.x ids and
  *   nemochonk-nano-95b get graded effort.
  * - CHD_GATEWAY_NON_VISION_MODELS: force vision OFF (checked first).
- * - CHD_GATEWAY_VISION_MODELS: force vision ON; otherwise only qwen3.8, qwen4, and glm ids get vision.
+ * - CHD_GATEWAY_VISION_MODELS: force vision ON; otherwise qwen3.8, qwen4, glm ids, and
+ *   nemochonk-nano-95b get vision.
  *
  * Context windows: every discovered model uses DEFAULT_CONTEXT_WINDOW unless its exact id is
  * listed in CONTEXT_WINDOW_OVERRIDES; nemochonk-nano-95b uses its verified /models
@@ -230,9 +231,10 @@ function supportsGradedEffort(id: string): boolean {
 	return id === "nemochonk-nano-95b" || EFFORT_MODEL_PATTERN.test(lower);
 }
 
-// Image-capable families known to work through the gateway. The gateway exposes no
-// per-model capability metadata, so anything not matched here is registered as text-only
-// and can be opted in with CHD_GATEWAY_VISION_MODELS.
+// Image-capable families known to work through the gateway, plus the exact-ID
+// nemochonk-nano-95b override below. The gateway exposes no per-model capability
+// metadata, so anything not matched here is registered as text-only and can be
+// opted in with CHD_GATEWAY_VISION_MODELS.
 //   qwen3.8 | qwen4 | glm
 const VISION_MODEL_PATTERN = /qwen[-_.]?3[-._]?8|qwen[-_.]?4|glm/i;
 
@@ -244,7 +246,7 @@ function supportsVision(id: string): boolean {
 	if (splitList(process.env.CHD_GATEWAY_VISION_MODELS).some((entry) => lower.includes(entry))) {
 		return true;
 	}
-	return VISION_MODEL_PATTERN.test(lower);
+	return id === "nemochonk-nano-95b" || VISION_MODEL_PATTERN.test(lower);
 }
 
 function toChatModel(id: string, baseUrl: string): ProviderModelConfig {
