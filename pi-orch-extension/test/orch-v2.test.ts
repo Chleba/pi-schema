@@ -11,7 +11,7 @@ import {
 	resolveModelProfile,
 } from "../../pi-chleba-extensions/lib/model-profile-loader.ts";
 import { AgentBus, type AgentMail, formatMailDigestForMain } from "../agent-bus.ts";
-import { renderCompactDashboardLines, type LiveRunState } from "../live-panels.ts";
+import { applySubagentPanelEvent, renderCompactDashboardLines, type LiveRunState } from "../live-panels.ts";
 import {
 	formatProjectConventionsSection,
 	loadProjectProfile,
@@ -302,5 +302,25 @@ describe("Orch v2 — Model Profiles, Prompt Sets, Rewriter, AgentBus & World Mo
 		expect(lines[1]).toContain("worker-2");
 		expect(lines[2]).toContain("worker-1");
 		expect(lines[3]).toContain("mail -> worker-1");
+	});
+
+	it("shows thinking phase, waiting_reply status, and keeps finished agents visible for 12s in compact mode", () => {
+		const runs = new Map<string, LiveRunState>();
+		const t0 = 1_700_000_000_000;
+		applySubagentPanelEvent(runs, { type: "run_start", id: "w1", role: "worker", label: "w1 [glm·high]", at: t0 });
+		applySubagentPanelEvent(runs, { type: "thinking", id: "w1", at: t0 + 1000 });
+		applySubagentPanelEvent(runs, { type: "run_start", id: "w2", role: "worker", label: "w2 [glm·high]", at: t0 + 500 });
+		applySubagentPanelEvent(runs, { type: "run_status", id: "w2", status: "waiting_reply", at: t0 + 2000 });
+		applySubagentPanelEvent(runs, { type: "run_start", id: "e1", role: "plan_codebase", label: "e1 [glm·low]", at: t0 + 800 });
+		applySubagentPanelEvent(runs, { type: "tool", id: "e1", line: "grep auth", at: t0 + 1500 });
+		applySubagentPanelEvent(runs, { type: "run_status", id: "e1", status: "done", at: t0 + 2000 });
+
+		// At t0 + 9s (7s after e1 finished): e1 is still visible (<12s compact window)
+		const lines = renderCompactDashboardLines([...runs.values()], 90, { verified: 1, failed: 0 }, t0 + 9_000);
+		expect(lines).toHaveLength(5);
+		expect(lines[0]).toContain("Agents (2 active · 1 done)");
+		expect(lines[1]).toContain("thinking…");
+		expect(lines[2]).toContain("? w2");
+		expect(lines[3]).toContain("done (1 tools · grep auth)");
 	});
 });

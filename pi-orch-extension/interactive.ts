@@ -632,15 +632,16 @@ export function registerInteractiveOrch(pi: ExtensionAPI, state: OrchRuntimeStat
 		}
 		ctx.ui.setWidget(
 			ORCH_WIDGET_IDS.livePanels,
-			(tui) =>
+			(tui, theme) =>
 				new SubagentLivePanelComponent(tui, () => state.configState?.merged.maxLinesPerBox ?? 5, {
 					getStyle: () => state.configState?.merged.livePanelStyle ?? "compact",
 					getSchemaStats: () => ({
 						verified: state.schemaVerifiedCount,
 						failed: state.schemaFailedCount,
 					}),
+					theme,
 				}),
-			{ placement: "aboveEditor" },
+			{ placement: "belowEditor" },
 		);
 	});
 

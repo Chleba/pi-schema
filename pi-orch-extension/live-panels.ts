@@ -1,6 +1,9 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { OrchLivePanelStyle, OrchRoleName } from "./config.ts";
 import { GLYPHS } from "./constants.ts";
 import { truncateToWidth, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+
+export type LivePanelTheme = ExtensionContext["ui"]["theme"];
 
 export type LivePanelSchemaStats = {
 	verified: number;
@@ -17,7 +20,7 @@ export type LivePanelSchemaStats = {
  * parallel dispatch, smart friend, and goal-mode runs all show up.
  */
 
-export type LiveRunStatus = "running" | "done" | "failed" | "aborted" | "stalled" | "looping" | "hard_ceiling";
+export type LiveRunStatus = "running" | "waiting_reply" | "done" | "failed" | "aborted" | "stalled" | "looping" | "hard_ceiling";
 
 export type LiveRunState = {
 	id: string;
@@ -26,6 +29,8 @@ export type LiveRunState = {
 	status: LiveRunStatus;
 	startedAt: number;
 	lastActivityAt: number;
+	/** True while the sub-agent is streaming thinking tokens before/between tool calls. */
+	isThinking?: boolean;
 	/** Recent tool lines, newest last (tool name + short detail). */
 	toolLines: string[];
 	/** Tail of the latest text stream (capped accumulator; rendered tail is its last 200 chars). */
@@ -36,6 +41,7 @@ export type LiveRunState = {
 export type SubagentPanelEvent =
 	| { type: "run_start"; id: string; role: OrchRoleName; label: string; at: number }
 	| { type: "run_status"; id: string; status: LiveRunStatus; at: number }
+	| { type: "thinking"; id: string; at: number }
 	| { type: "tool"; id: string; line: string; at: number }
 	| { type: "text"; id: string; delta: string; at: number };
 
@@ -69,8 +75,10 @@ export function emitSubagentPanelEvent(event: SubagentPanelEvent): void {
 	}
 }
 
+const PANEL_TICK_ACTIVE_MS = 250;
 const PANEL_TICK_MS = 1000;
 const FINISHED_VISIBLE_MS = 3000;
+const COMPACT_FINISHED_VISIBLE_MS = 12_000;
 const TEXT_TAIL_CHARS = 200;
 const TEXT_TAIL_BUFFER_MAX = 4000;
 const MAX_TOOL_LINES = 50;
@@ -109,11 +117,22 @@ export function applySubagentPanelEvent(runs: Map<string, LiveRunState>, event: 
 			}
 			run.status = event.status;
 			run.lastActivityAt = event.at;
-			if (event.status === "running") {
+			if (event.status === "running" || event.status === "waiting_reply") {
 				run.finishedAt = undefined;
+				if (event.status === "waiting_reply") run.isThinking = false;
 			} else {
 				run.finishedAt = event.at;
+				run.isThinking = false;
 			}
+			return;
+		}
+		case "thinking": {
+			const run = runs.get(event.id);
+			if (!run) {
+				return;
+			}
+			run.isThinking = true;
+			run.lastActivityAt = event.at;
 			return;
 		}
 		case "tool": {
@@ -121,6 +140,7 @@ export function applySubagentPanelEvent(runs: Map<string, LiveRunState>, event: 
 			if (!run) {
 				return;
 			}
+			run.isThinking = false;
 			run.toolLines.push(event.line);
 			if (run.toolLines.length > MAX_TOOL_LINES) {
 				run.toolLines.splice(0, run.toolLines.length - MAX_TOOL_LINES);
@@ -135,6 +155,7 @@ export function applySubagentPanelEvent(runs: Map<string, LiveRunState>, event: 
 			if (!run) {
 				return;
 			}
+			run.isThinking = false;
 			run.textTail = capTextTail(`${run.textTail}${event.delta}`);
 			run.lastActivityAt = event.at;
 			return;
@@ -169,6 +190,7 @@ export function renderLivePanelLines(runs: LiveRunState[], width: number, maxLin
 /**
  * Renders ONE unified compact dashboard box with one high-signal row per visible agent,
  * preventing vertical sprawl when 3-4 parallel sub-agents run concurrently.
+ * Placed below the editor (above the footer) so spawned worker activity is always visible.
  * Returns [] when no runs are visible.
  */
 export function renderCompactDashboardLines(
@@ -176,71 +198,121 @@ export function renderCompactDashboardLines(
 	width: number,
 	schemaStats?: LivePanelSchemaStats,
 	now: number = Date.now(),
+	theme?: LivePanelTheme,
 ): string[] {
 	const visible = [...runs]
-		.filter((run) => isRunVisible(run, now))
+		.filter((run) => isRunVisibleWithWindow(run, now, COMPACT_FINISHED_VISIBLE_MS))
 		.sort((a, b) => a.startedAt - b.startedAt);
 	if (visible.length === 0) {
 		return [];
 	}
 
-	const activeCount = visible.filter((r) => r.status === "running").length;
+	const fg = (token: "accent" | "success" | "error" | "warning" | "muted" | "dim" | "text" | "border", text: string): string =>
+		theme ? theme.fg(token, text) : text;
+
+	const activeCount = visible.filter((r) => r.status === "running" || r.status === "waiting_reply").length;
 	const doneCount = visible.length - activeCount;
 	const summaryParts = [`Agents (${activeCount} active${doneCount > 0 ? ` · ${doneCount} done` : ""})`];
 	if (schemaStats && (schemaStats.verified > 0 || schemaStats.failed > 0)) {
 		const failPart = schemaStats.failed > 0 ? ` ✗${schemaStats.failed}` : "";
 		summaryParts.push(`Schema ✓${schemaStats.verified}${failPart}`);
 	}
-	const title = truncateToWidth(summaryParts.join(" · "), Math.max(0, width - 5), "…");
-	const top = `${GLYPHS.boxTopLeft}${GLYPHS.boxDash} ${title} ${GLYPHS.boxDash.repeat(Math.max(0, width - 5 - visibleWidth(title)))}${GLYPHS.boxTopRight}`;
-	const bottom = `${GLYPHS.boxBottomLeft}${GLYPHS.boxDash.repeat(Math.max(0, width - 2))}${GLYPHS.boxBottomRight}`;
+	const rawTitle = truncateToWidth(summaryParts.join(" · "), Math.max(0, width - 5), "…");
+	const styledTitle = fg("accent", rawTitle);
+	const dashCount = Math.max(0, width - 5 - visibleWidth(rawTitle));
+	const top = `${fg("border", `${GLYPHS.boxTopLeft}${GLYPHS.boxDash}`)} ${styledTitle} ${fg("border", `${GLYPHS.boxDash.repeat(dashCount)}${GLYPHS.boxTopRight}`)}`;
+	const bottom = fg("border", `${GLYPHS.boxBottomLeft}${GLYPHS.boxDash.repeat(Math.max(0, width - 2))}${GLYPHS.boxBottomRight}`);
 
+	const spinnerIdx = Math.floor(now / PANEL_TICK_ACTIVE_MS) % GLYPHS.spinner.length;
 	const rows = visible.map((run) => {
-		const icon = formatCompactStatusIcon(run.status);
+		const { glyph, color } = formatCompactStatusIcon(run.status, spinnerIdx);
 		const elapsed = formatPanelElapsed(run, now).padStart(4, " ");
-		const latestActivity =
-			run.toolLines[run.toolLines.length - 1] ??
-			formatTextTailLine(run.textTail) ??
-			run.status;
-		const rowContent = `${icon} ${run.label} ${elapsed}  ${latestActivity}`;
-		return renderBodyLine(rowContent, width);
+		const latestActivity = resolveCompactActivityText(run);
+		const iconStyled = fg(color, glyph);
+		const labelColor = run.status === "running" ? "text" : run.status === "waiting_reply" ? "warning" : "muted";
+		const rowContent = `${iconStyled} ${fg(labelColor, run.label)} ${fg("dim", elapsed)}  ${fg("muted", latestActivity)}`;
+		return renderStyledBodyLine(rowContent, width, theme);
 	});
 
 	return [top, ...rows, bottom];
 }
 
-function formatCompactStatusIcon(status: LiveRunStatus): string {
+function resolveCompactActivityText(run: LiveRunState): string {
+	if (run.status === "waiting_reply") {
+		const lastTool = run.toolLines[run.toolLines.length - 1];
+		return lastTool ?? "waiting for reply from main…";
+	}
+	if (run.status === "running") {
+		if (run.isThinking) {
+			const lastTool = run.toolLines[run.toolLines.length - 1];
+			return lastTool ? `thinking… (last: ${lastTool})` : "thinking…";
+		}
+		return (
+			run.toolLines[run.toolLines.length - 1] ??
+			formatTextTailLine(run.textTail) ??
+			"starting…"
+		);
+	}
+	if (run.status === "done") {
+		const count = run.toolLines.length;
+		const lastTool = run.toolLines[count - 1];
+		return lastTool ? `done (${count} tools · ${lastTool})` : "done";
+	}
+	return run.toolLines[run.toolLines.length - 1] ?? run.status;
+}
+
+function formatCompactStatusIcon(
+	status: LiveRunStatus,
+	spinnerIdx: number,
+): { glyph: string; color: "accent" | "success" | "error" | "warning" | "dim" } {
 	switch (status) {
 		case "running":
-			return GLYPHS.inProgress;
+			return { glyph: GLYPHS.spinner[spinnerIdx] ?? GLYPHS.inProgress, color: "accent" };
+		case "waiting_reply":
+			return { glyph: "?", color: "warning" };
 		case "done":
-			return GLYPHS.pass;
+			return { glyph: GLYPHS.pass, color: "success" };
 		case "failed":
 		case "looping":
 		case "hard_ceiling":
-			return GLYPHS.fail;
+			return { glyph: GLYPHS.fail, color: "error" };
 		case "stalled":
 		case "aborted":
-			return GLYPHS.pending;
+			return { glyph: GLYPHS.pending, color: "dim" };
 	}
+}
+
+function renderStyledBodyLine(content: string, width: number, theme?: LivePanelTheme): string {
+	const inner = Math.max(0, width - 4);
+	const truncated = truncateToWidth(content, inner, "…");
+	const padding = " ".repeat(Math.max(0, inner - visibleWidth(truncated)));
+	const border = theme ? theme.fg("border", GLYPHS.boxVert) : GLYPHS.boxVert;
+	return `${border}  ${truncated}${padding}${border}`;
 }
 
 function isRunVisible(run: LiveRunState, now: number): boolean {
-	if (run.status === "running" || run.finishedAt === undefined) {
+	return isRunVisibleWithWindow(run, now, FINISHED_VISIBLE_MS);
+}
+
+function isRunVisibleWithWindow(run: LiveRunState, now: number, finishedWindowMs: number): boolean {
+	if (run.status === "running" || run.status === "waiting_reply" || run.finishedAt === undefined) {
 		return true;
 	}
-	return now - run.finishedAt < FINISHED_VISIBLE_MS;
+	return now - run.finishedAt < finishedWindowMs;
 }
 
 /**
- * Drops terminal runs that have left the 3s finished-visible window, so the map doesn't
+ * Drops terminal runs that have left the finished-visible window, so the map doesn't
  * accumulate every run ever started (50 tool lines and a 4000-char text tail each).
- * A later run_start for a pruned id creates a fresh single entry, so the stall-nudge
- * re-open still shows one box.
  */
-function pruneFinishedRuns(runs: Map<string, LiveRunState>, now: number): void {
+function pruneFinishedRuns(runs: Map<string, LiveRunState>, now: number, finishedWindowMs: number): void {
 	for (const [id, run] of runs) {
-		if (run.status !== "running" && run.finishedAt !== undefined && now - run.finishedAt >= FINISHED_VISIBLE_MS) {
+		if (
+			run.status !== "running" &&
+			run.status !== "waiting_reply" &&
+			run.finishedAt !== undefined &&
+			now - run.finishedAt >= finishedWindowMs
+		) {
 			runs.delete(id);
 		}
 	}
@@ -318,7 +390,9 @@ export class SubagentLivePanelComponent implements Component {
 	private readonly getMaxLinesPerBox: () => number;
 	private readonly getStyle: () => OrchLivePanelStyle;
 	private readonly getSchemaStats?: () => LivePanelSchemaStats;
+	private readonly theme?: LivePanelTheme;
 	private intervalId: ReturnType<typeof setInterval> | null = null;
+	private intervalMs = 0;
 	private readonly unsubscribe: () => void;
 
 	constructor(
@@ -327,12 +401,14 @@ export class SubagentLivePanelComponent implements Component {
 		options?: {
 			getStyle?: () => OrchLivePanelStyle;
 			getSchemaStats?: () => LivePanelSchemaStats;
+			theme?: LivePanelTheme;
 		},
 	) {
 		this.tui = tui;
 		this.getMaxLinesPerBox = getMaxLinesPerBox;
 		this.getStyle = options?.getStyle ?? (() => "compact");
 		this.getSchemaStats = options?.getSchemaStats;
+		this.theme = options?.theme;
 		this.unsubscribe = subscribeSubagentPanelEvents((event) => {
 			applySubagentPanelEvent(this.runs, event);
 			this.syncTickTimer();
@@ -340,36 +416,54 @@ export class SubagentLivePanelComponent implements Component {
 		});
 	}
 
-	private syncTickTimer(): void {
-		if (this.runs.size > 0) {
-			if (!this.intervalId) {
-				this.intervalId = setInterval(() => {
-					const before = this.runs.size;
-					pruneFinishedRuns(this.runs, Date.now());
-					if (this.runs.size === 0) {
-						this.stopTickTimer();
-					}
-					if (before > 0 || this.runs.size > 0) {
-						this.tui.requestRender();
-					}
-				}, PANEL_TICK_MS);
-			}
-		} else {
-			this.stopTickTimer();
+	private hasRunningAgents(): boolean {
+		for (const run of this.runs.values()) {
+			if (run.status === "running") return true;
 		}
+		return false;
+	}
+
+	private syncTickTimer(): void {
+		if (this.runs.size === 0) {
+			this.stopTickTimer();
+			return;
+		}
+		const desiredMs = this.hasRunningAgents() ? PANEL_TICK_ACTIVE_MS : PANEL_TICK_MS;
+		if (this.intervalId && this.intervalMs === desiredMs) {
+			return;
+		}
+		this.stopTickTimer();
+		this.intervalMs = desiredMs;
+		this.intervalId = setInterval(() => {
+			const before = this.runs.size;
+			const windowMs = this.getStyle() === "compact" ? COMPACT_FINISHED_VISIBLE_MS : FINISHED_VISIBLE_MS;
+			pruneFinishedRuns(this.runs, Date.now(), windowMs);
+			if (this.runs.size === 0) {
+				this.stopTickTimer();
+			} else {
+				const nextMs = this.hasRunningAgents() ? PANEL_TICK_ACTIVE_MS : PANEL_TICK_MS;
+				if (nextMs !== this.intervalMs) {
+					this.syncTickTimer();
+				}
+			}
+			if (before > 0 || this.runs.size > 0) {
+				this.tui.requestRender();
+			}
+		}, desiredMs);
 	}
 
 	private stopTickTimer(): void {
 		if (this.intervalId) {
 			clearInterval(this.intervalId);
 			this.intervalId = null;
+			this.intervalMs = 0;
 		}
 	}
 
 	render(width: number): string[] {
 		const runs = [...this.runs.values()];
 		if (this.getStyle() === "compact") {
-			return renderCompactDashboardLines(runs, width, this.getSchemaStats?.());
+			return renderCompactDashboardLines(runs, width, this.getSchemaStats?.(), Date.now(), this.theme);
 		}
 		return renderLivePanelLines(runs, width, clampPanelMaxLines(this.getMaxLinesPerBox()));
 	}

@@ -45,7 +45,11 @@ const MASCOT_PALETTES: Record<OrchFooterMascotMood, MascotPalette> = {
 	interrupted: { shell: "accent", face: "warning" },
 };
 
-export function registerOrchFooter(pi: ExtensionAPI, state: OrchRuntimeState): void {
+export interface OrchFooterController {
+	notifyActivity(): void;
+}
+
+export function registerOrchFooter(pi: ExtensionAPI, state: OrchRuntimeState): OrchFooterController {
 	let footerComponent: OrchFooterComponent | undefined;
 
 	pi.on("session_start", async (_event, ctx) => {
@@ -101,6 +105,12 @@ export function registerOrchFooter(pi: ExtensionAPI, state: OrchRuntimeState): v
 			ctx.ui.setFooter(undefined);
 		}
 	});
+
+	return {
+		notifyActivity() {
+			footerComponent?.ensureAnimating();
+		},
+	};
 }
 
 class OrchFooterComponent implements Component {
@@ -201,6 +211,12 @@ class OrchFooterComponent implements Component {
 		if (this.state.activeAsyncAgents > 0) {
 			parts.push(this.theme.fg("dim", " · "));
 			parts.push(this.theme.fg("accent", `${this.state.activeAsyncAgents} active`));
+		}
+		if (this.state.todos.length > 0) {
+			const done = this.state.todos.filter((t) => t.status === "completed").length;
+			const allDone = done === this.state.todos.length;
+			parts.push(this.theme.fg("dim", " · "));
+			parts.push(this.theme.fg(allDone ? "success" : "muted", `todos ${done}/${this.state.todos.length}`));
 		}
 		if (this.state.schemaVerifiedCount > 0 || this.state.schemaFailedCount > 0) {
 			parts.push(this.theme.fg("dim", " · "));

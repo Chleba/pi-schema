@@ -267,6 +267,7 @@ export class AgentSupervisor {
 	private schemaVerifiedCount = 0;
 	private schemaFailedCount = 0;
 	private mergeQueue: Promise<void> = Promise.resolve();
+	private uiCtx?: ExtensionContext;
 
 	constructor(
 		private readonly pi: ExtensionAPI,
@@ -310,6 +311,45 @@ export class AgentSupervisor {
 				}
 			},
 		});
+	}
+
+	/** Keep latest ExtensionContext so background completions can refresh the todo widget live. */
+	bindUiContext(ctx: ExtensionContext): void {
+		this.uiCtx = ctx;
+	}
+
+	private syncSpawnedAgentTodo(actor: AgentActor): void {
+		const prefix = `[${actor.id}] `;
+		const existing = this.state.todos.find((t) => t.content.startsWith(prefix));
+		const summary = actor.contract.plan.replace(/\s+/g, " ").trim().slice(0, 72);
+		if (existing) {
+			existing.status = "in_progress";
+			existing.content = `${prefix}${summary}`;
+		} else {
+			this.state.todos.push({
+				id: `agent-${actor.id}`,
+				content: `${prefix}${summary}`,
+				status: "in_progress",
+			});
+		}
+		if (this.uiCtx) {
+			updateTodoUi(this.uiCtx, this.state.todos);
+		}
+	}
+
+	private syncCompletedAgentTodo(actor: AgentActor, passed: boolean): void {
+		const prefix = `[${actor.id}] `;
+		const existing = this.state.todos.find((t) => t.content.startsWith(prefix));
+		if (!existing) return;
+		if (passed) {
+			existing.status = "completed";
+		} else if (!existing.content.endsWith("(failed)")) {
+			existing.content = `${existing.content} (failed)`;
+			existing.status = "completed";
+		}
+		if (this.uiCtx) {
+			updateTodoUi(this.uiCtx, this.state.todos);
+		}
 	}
 
 	getBus(): AgentBus {
@@ -670,6 +710,7 @@ export class AgentSupervisor {
 		session.setActiveToolsByName(activeToolNames);
 		actor.session = session;
 
+		let lastThinkingEmitAt = 0;
 		session.subscribe((event) => {
 			if (event.type === "tool_execution_start") {
 				actor.toolCalls += 1;
@@ -680,6 +721,19 @@ export class AgentSupervisor {
 					line: formatCompactToolEvent(event.toolName, event.args),
 					at: Date.now(),
 				});
+			} else if (
+				event.type === "message_update" &&
+				event.assistantMessageEvent.type === "thinking_delta"
+			) {
+				const now = Date.now();
+				if (now - lastThinkingEmitAt >= 500) {
+					lastThinkingEmitAt = now;
+					emitSubagentPanelEvent({
+						type: "thinking",
+						id: actor.id,
+						at: now,
+					});
+				}
 			} else if (
 				event.type === "message_update" &&
 				event.assistantMessageEvent.type === "text_delta"
@@ -694,11 +748,17 @@ export class AgentSupervisor {
 		});
 
 		this.actors.set(actor.id, actor);
+		this.syncSpawnedAgentTodo(actor);
 		emitSubagentPanelEvent({
 			type: "run_start",
 			id: actor.id,
 			role: actor.role,
 			label: `${actor.id} [${actor.model.id}·${actor.effort ?? "off"}]`,
+			at: actor.startedAt,
+		});
+		emitSubagentPanelEvent({
+			type: "thinking",
+			id: actor.id,
 			at: actor.startedAt,
 		});
 
@@ -762,6 +822,12 @@ export class AgentSupervisor {
 				if (params.to === "main" && params.kind === "question") {
 					actor.state = "waiting_reply";
 					actor.waitingQuestion = params.message;
+					emitSubagentPanelEvent({
+						type: "run_status",
+						id: actor.id,
+						status: "waiting_reply",
+						at: Date.now(),
+					});
 					emitSubagentPanelEvent({
 						type: "tool",
 						id: actor.id,
@@ -1028,6 +1094,7 @@ export class AgentSupervisor {
 		}
 
 		actor.finishedAt = Date.now();
+		this.syncCompletedAgentTodo(actor, passed);
 		if (passed) {
 			this.schemaVerifiedCount += 1;
 			// Keep session warm in `idle` pool so main can send fast follow-ups via agent_message
@@ -1214,6 +1281,7 @@ export function registerAsyncOrchestrator(
 			});
 			state.supervisor = supervisor;
 		}
+		supervisor.bindUiContext(ctx);
 		return supervisor;
 	};
 
@@ -1423,6 +1491,7 @@ export function registerAsyncOrchestrator(
 			const todos = setRuntimeTodos(state, normalized);
 			setOrchStatus(ctx, state);
 			updateTodoUi(ctx, todos);
+			onActivityChange?.();
 			const completed = todos.filter((t) => t.status === "completed").length;
 			const active = todos.filter((t) => t.status === "in_progress").length;
 			return {

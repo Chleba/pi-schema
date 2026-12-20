@@ -64,17 +64,51 @@ export function registerTodoWriteTool(pi: ExtensionAPI, state: OrchRuntimeState)
 			return new Text(theme.fg("accent", todos ? summarizeTodos(todos) : "Todos updated"), 0, 0);
 		},
 	});
+
+	pi.registerCommand("orch-todos", {
+		description: "Show or clear the active Orch todo list (usage: /orch-todos [clear])",
+		getArgumentCompletions: (prefix) => {
+			const opts = ["clear"].filter((v) => v.startsWith(prefix)).map((v) => ({ value: v, label: v }));
+			return opts.length > 0 ? opts : null;
+		},
+		handler: async (args, ctx) => {
+			if (args.trim() === "clear") {
+				state.todos = [];
+				clearTodoUi(ctx);
+				ctx.ui.notify("Cleared Orch todo list.", "info");
+				return;
+			}
+			if (state.todos.length === 0) {
+				ctx.ui.notify("No active Orch todos.", "info");
+				return;
+			}
+			updateTodoUi(ctx, state.todos);
+			const lines = state.todos.map((t) => `[${t.status}] ${t.content}`);
+			ctx.ui.notify(`${summarizeTodos(state.todos)}\n${lines.join("\n")}`, "info");
+		},
+	});
 }
 
+const COMPLETED_TODO_LINGER_MS = 8_000;
+let completedTodoHideTimer: ReturnType<typeof setTimeout> | null = null;
+
 export function clearTodoUi(ctx: ExtensionContext): void {
+	if (completedTodoHideTimer) {
+		clearTimeout(completedTodoHideTimer);
+		completedTodoHideTimer = null;
+	}
 	if (!ctx.hasUI) return;
 	ctx.ui.setStatus("orch-todos", undefined);
 	ctx.ui.setWidget(ORCH_WIDGET_IDS.todos, undefined);
 }
 
 export function updateTodoUi(ctx: ExtensionContext, todos: OrchTodoItem[]): void {
+	if (completedTodoHideTimer) {
+		clearTimeout(completedTodoHideTimer);
+		completedTodoHideTimer = null;
+	}
 	if (!ctx.hasUI) return;
-	if (todos.length === 0 || areTodosComplete(todos)) {
+	if (todos.length === 0) {
 		clearTodoUi(ctx);
 		return;
 	}
@@ -82,9 +116,18 @@ export function updateTodoUi(ctx: ExtensionContext, todos: OrchTodoItem[]): void
 	ctx.ui.setStatus("orch-todos", undefined);
 	ctx.ui.setWidget(
 		ORCH_WIDGET_IDS.todos,
-		(_tui, theme) => new OrchTodoComponent(theme, todos),
+		(_tui, theme) => new OrchTodoComponent(theme, [...todos]),
 		{ placement: "aboveEditor" },
 	);
+
+	// Keep a fully completed checklist visible briefly so the user can see all ✓ checkmarks,
+	// then tidy up automatically.
+	if (areTodosComplete(todos)) {
+		completedTodoHideTimer = setTimeout(() => {
+			completedTodoHideTimer = null;
+			clearTodoUi(ctx);
+		}, COMPLETED_TODO_LINGER_MS);
+	}
 }
 
 class OrchTodoComponent implements Component {

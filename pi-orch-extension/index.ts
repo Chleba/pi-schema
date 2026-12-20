@@ -31,12 +31,12 @@ export default function orchExtension(pi: ExtensionAPI): void {
 	registerCompactToolRenderers(pi);
 	registerTodoWriteTool(pi, runtimeState);
 	registerOrchCommands(pi, runtimeState);
-	registerOrchFooter(pi, runtimeState);
+	const footerControl = registerOrchFooter(pi, runtimeState);
 	registerOrchModelCommand(pi, runtimeState);
 	registerImagePasteAttachments(pi);
 	registerGoalCommand(pi, runtimeState);
 	registerInteractiveOrch(pi, runtimeState);
-	registerAsyncOrchestrator(pi, runtimeState);
+	registerAsyncOrchestrator(pi, runtimeState, () => footerControl.notifyActivity());
 	registerPromptRewriter(pi, runtimeState);
 
 	pi.on("session_start", async (event, ctx) => {
