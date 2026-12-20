@@ -8,6 +8,7 @@ import { SubagentLivePanelComponent } from "./live-panels.ts";
 import { formatElapsed, LOADING_VERBS, SPINNER_FRAME_MS, VERB_ROTATE_MS } from "./loading.ts";
 import type { DelegationBuffer, DelegationEventKind } from "./mission-types.ts";
 import { loadOrchRolePromptDetailed } from "./prompt-loader.ts";
+import { formatProjectConventionsSection, loadProjectProfile } from "./project-profile.ts";
 import { runVisiblePiSubagentInCmux } from "./cmux-pi-runner.ts";
 import { spawnOrchSubagent, spawnOrchSubagentWithStallRecovery, type OrchSubagentOutputSource, type OrchSubagentRequest, type OrchSubagentResult, type OrchSubagentStreamEvent } from "./role-runner.ts";
 import type { OrchRuntimeState } from "./runtime.ts";
@@ -584,8 +585,9 @@ export function registerInteractiveOrch(pi: ExtensionAPI, state: OrchRuntimeStat
 	pi.on("before_agent_start", async (event, ctx) => {
 		state.configState = await loadOrchConfig(ctx.cwd);
 		const config = state.configState.merged;
+		const projectProfile = loadProjectProfile(ctx.cwd);
 		const effectivePromptSet =
-			state.promptSetOverride ?? (config.promptSet !== "auto" ? config.promptSet : undefined);
+			state.promptSetOverride ?? projectProfile.promptSet ?? (config.promptSet !== "auto" ? config.promptSet : undefined);
 		const loadedPrompt = await loadOrchRolePromptDetailed("orchestrator", {
 			cwd: ctx.cwd,
 			model: ctx.model,
@@ -594,6 +596,7 @@ export function registerInteractiveOrch(pi: ExtensionAPI, state: OrchRuntimeStat
 				maxParallelWorkers: config.maxParallelWorkers,
 			},
 		});
+		const projectConventions = formatProjectConventionsSection(ctx.cwd);
 
 		const activeAgentsSummary =
 			state.activeAsyncAgents > 0
@@ -602,6 +605,7 @@ export function registerInteractiveOrch(pi: ExtensionAPI, state: OrchRuntimeStat
 
 		const interactivePrompt = [
 			loadedPrompt.content,
+			projectConventions,
 			`# Orch v2 Live Session Context (promptSet=${loadedPrompt.promptSet})`,
 			activeAgentsSummary,
 			"Preferred non-blocking parallel tools: `agent_spawn` (launch 1..N short tasks immediately), `agent_message` (reply/steer/follow-up), `agent_status`, `agent_kill`, `task_board`, `orch_revamp_prompt`.",
@@ -628,7 +632,14 @@ export function registerInteractiveOrch(pi: ExtensionAPI, state: OrchRuntimeStat
 		}
 		ctx.ui.setWidget(
 			ORCH_WIDGET_IDS.livePanels,
-			(tui) => new SubagentLivePanelComponent(tui, () => state.configState?.merged.maxLinesPerBox ?? 5),
+			(tui) =>
+				new SubagentLivePanelComponent(tui, () => state.configState?.merged.maxLinesPerBox ?? 5, {
+					getStyle: () => state.configState?.merged.livePanelStyle ?? "compact",
+					getSchemaStats: () => ({
+						verified: state.schemaVerifiedCount,
+						failed: state.schemaFailedCount,
+					}),
+				}),
 			{ placement: "aboveEditor" },
 		);
 	});

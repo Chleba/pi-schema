@@ -186,6 +186,7 @@ export function createExtensionRuntime(): ExtensionRuntime {
 		sendUserMessage: notInitialized,
 		appendEntry: notInitialized,
 		appendUsage: notInitialized,
+		appendDecision: notInitialized,
 		setSessionName: notInitialized,
 		getSessionName: notInitialized,
 		setLabel: notInitialized,
@@ -420,6 +421,11 @@ function createExtensionAPI(
 		appendUsage(record: UsageRecord): void {
 			assertActive();
 			runtime.appendUsage(record);
+		},
+
+		appendDecision(record): string {
+			assertActive();
+			return runtime.appendDecision ? runtime.appendDecision(record) : "";
 		},
 
 		setSessionName(name: string): void {

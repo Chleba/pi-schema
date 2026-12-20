@@ -203,7 +203,9 @@ Designed around Hugging Face's `nemochonk-nano-95b` prompting tips and generaliz
   - **1st failure:** If `autoReviseWorkers` is true, sends Schema's 4-question revision prompt to the same live worker for 1 self-correction pass.
   - **2nd same-shape failure (Schema P3):** Escalates to `main` with a minimal-reproducer / `advisor` (`effort: "max"`) / world-model revision recommendation.
 - **Shared World Model (Schema P2 — `.pi/orch/world-model.md`):** Bounded (~120 lines) shared file with `Verified Facts`, `Active Invariants`, and `Ruled-Out Hypotheses`, injected into newly spawned agents so parallel short tasks share verified reality.
-- **Compaction-aware Timeline:** Recent failed/revised decisions and active world-model invariants are preserved across session compaction.
+- **Compaction-aware Timeline & Sub-agent Mirroring:** Sub-agent micro-task contract outcomes mirror directly into the main session Timeline via `pi.appendDecision(...)`, and `_runDefaultCompaction` automatically injects recent failed/revised decisions plus `.pi/orch/world-model.md` so long sessions never lose verified facts or ruled-out hypotheses across compaction.
+- **Project Auto-Certify & Per-Project Presets (`project-profile.ts`, `/orch-project`):** Reads `<cwd>/.pi/project.json` (with auto-detected fallbacks for `Cargo.toml`, `go.mod`, `tsconfig.json`, and Python files) to attach fast static verification checks to workers automatically (opt out with `verifyCommand: "none"` or `autoVerify: false`), pin per-repo `promptSet` / `workerIsolation`, and inject project conventions & recommended skills.
+- **Worktree Isolation in `AgentSupervisor`:** When `workerIsolation: "worktree"` is active (globally or in `.pi/project.json`), each async worker runs in an isolated git worktree, verifies inside it, and commits + merges sequentially through an in-process merge queue on pass (preserving conflicted worktrees intact for steering).
 
 ### 4.6 Modern High-Contrast UI, Themes & Live Dashboard
 

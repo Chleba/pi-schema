@@ -16,8 +16,14 @@ Orch is a multi-agent orchestration extension for Pi.
   - Supports `{{include:../_base/<file>.md}}` and `{{var}}` interpolation.
 - **Auto Prompt Rewriter & Self-Preparing Dynamic Agents (`orch_revamp_prompt`, `/revamp`)**:
   - Automatically revamps complex user prompts (and drops quick prompts to `low` effort) per model profile; tailored for `nemochonk-nano-95b` (clear task/format/constraints, few-shot examples, explicit step+tool decomposition, per-request `low`/`high`/`max` effort, `temperature=1.0`, `top_p=1.0`, `min_p=0.005`).
-- **Schema `<plan>`/`<expected>` micro-task contracts & Shared World Model**:
-  - Workers run with Schema decision tracking active, optional deterministic `verifyCommand` certification (zero LLM cost), 1 automatic Schema self-revision on failure (`autoReviseWorkers: true`), and escalation + `.pi/orch/world-model.md` (`world_model_update`) updates on persistent failure.
+- **Schema `<plan>`/`<expected>` micro-task contracts, Auto-Certify & Shared World Model**:
+  - Workers run with Schema decision tracking active, deterministic `verifyCommand` certification (auto-detected per repo via `Cargo.toml` -> `cargo check --quiet`, `go.mod` -> `go vet ./...`, `tsconfig.json` -> `./node_modules/.bin/tsc --noEmit`, or `<cwd>/.pi/project.json`), 1 automatic Schema self-revision on failure (`autoReviseWorkers: true`), and escalation + `.pi/orch/world-model.md` (`world_model_update`) updates on persistent failure.
+  - Top-level sub-agent contract verdicts mirror into the main session's `/decisions` Timeline via `pi.appendDecision(...)`, and session compaction automatically preserves recent failed decisions and `.pi/orch/world-model.md`.
+- **Worktree isolation in async `AgentSupervisor` & per-project presets (`/orch-project`)**:
+  - Setting `workerIsolation: "worktree"` (in `orch/config.json` or `<cwd>/.pi/project.json`) runs each concurrent async worker in its own `.pi/orch/worktrees/<session>/<agent>` branch, runs verification inside the worktree, and commits + sequentially merges verified branches back into the main tree (preserving conflicted worktrees for manual steering).
+  - Run `/orch-project` (or `/orch-project init`) to inspect or scaffold `<cwd>/.pi/project.json` (per-repo `promptSet`, `workerIsolation`, `verifyCommand`/`verifyByExt`, `conventions`, and `skills`).
+- **Compact unified multi-agent live dashboard (`livePanelStyle: "compact" | "boxes"`)**:
+  - Defaults to one unified bordered box above the editor with 1 dense row per running/recent agent and live Schema `✓`/`✗` counts, with zero idle redraw timers.
 
 ## Legacy & Goal-Mode Capabilities
 

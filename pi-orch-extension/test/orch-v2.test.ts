@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
@@ -11,6 +11,13 @@ import {
 	resolveModelProfile,
 } from "../../pi-chleba-extensions/lib/model-profile-loader.ts";
 import { AgentBus, type AgentMail, formatMailDigestForMain } from "../agent-bus.ts";
+import { renderCompactDashboardLines, type LiveRunState } from "../live-panels.ts";
+import {
+	formatProjectConventionsSection,
+	loadProjectProfile,
+	resolveAutoVerifyCommand,
+	scaffoldProjectProfile,
+} from "../project-profile.ts";
 import { loadOrchRolePromptDetailed } from "../prompt-loader.ts";
 import {
 	formatRevampedSystemInjection,
@@ -204,5 +211,96 @@ describe("Orch v2 — Model Profiles, Prompt Sets, Rewriter, AgentBus & World Mo
 			model: makeNemochonkModel(),
 		});
 		expect(loaded.content.length).toBeGreaterThan(50);
+	});
+
+	it("auto-detects project verify commands and loads .pi/project.json presets", async () => {
+		const tmp = mkdtempSync(join(tmpdir(), "orch-project-profile-"));
+		try {
+			writeFileSync(join(tmp, "Cargo.toml"), '[package]\nname = "demo"\n', "utf8");
+
+			const detected = loadProjectProfile(tmp);
+			expect(detected.detectedKind).toBe("rust");
+			expect(detected.verifyCommand).toBe("cargo check --quiet");
+			expect(resolveAutoVerifyCommand(tmp, ["src/main.rs"])).toBe("cargo check --quiet");
+			expect(resolveAutoVerifyCommand(tmp, ["src/main.rs"], "none")).toBeUndefined();
+			expect(resolveAutoVerifyCommand(tmp, ["src/main.rs"], "cargo test --lib")).toBe("cargo test --lib");
+
+			const scaffolded = await scaffoldProjectProfile(tmp);
+			expect(scaffolded.written).toBe(true);
+			writeFileSync(
+				scaffolded.path,
+				JSON.stringify({
+					name: "breadgine",
+					promptSet: "nemochonk-nano",
+					workerIsolation: "worktree",
+					verifyCommand: "cargo check --all-targets",
+					verifyByExt: { ".wgsl": "naga-cli validate" },
+					conventions: ["No HashMap iteration inside simulation tick."],
+					skills: ["rts-architecture"],
+				}),
+				"utf8",
+			);
+
+			const loaded = loadProjectProfile(tmp);
+			expect(loaded.exists).toBe(true);
+			expect(loaded.promptSet).toBe("nemochonk-nano");
+			expect(loaded.workerIsolation).toBe("worktree");
+			expect(resolveAutoVerifyCommand(tmp, ["shaders/terrain.wgsl"])).toBe("naga-cli validate");
+			expect(resolveAutoVerifyCommand(tmp, ["src/sim.rs"])).toBe("cargo check --all-targets");
+
+			const section = formatProjectConventionsSection(tmp);
+			expect(section).toContain("breadgine");
+			expect(section).toContain("No HashMap iteration inside simulation tick.");
+			expect(section).toContain("rts-architecture");
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	it("renders a single unified compact dashboard box for multiple concurrent agents", () => {
+		const now = 1_700_000_015_000;
+		const runs: LiveRunState[] = [
+			{
+				id: "worker-1",
+				role: "worker",
+				label: "worker-1 [nemochonk·high]",
+				status: "running",
+				startedAt: now - 14_000,
+				lastActivityAt: now,
+				toolLines: ["edit src/sim.rs"],
+				textTail: "",
+			},
+			{
+				id: "explorer-1",
+				role: "plan_codebase",
+				label: "explorer-1 [qwen4·low]",
+				status: "running",
+				startedAt: now - 4_000,
+				lastActivityAt: now,
+				toolLines: ["mail -> worker-1: found TickLoop"],
+				textTail: "",
+			},
+			{
+				id: "worker-2",
+				role: "worker",
+				label: "worker-2 [nemochonk·high]",
+				status: "done",
+				startedAt: now - 21_000,
+				lastActivityAt: now - 1_000,
+				finishedAt: now - 1_000,
+				toolLines: ["verify: cargo check --quiet"],
+				textTail: "",
+			},
+		];
+
+		const lines = renderCompactDashboardLines(runs, 80, { verified: 3, failed: 0 }, now);
+		// Single top border + 3 rows + single bottom border = 5 lines total!
+		expect(lines).toHaveLength(5);
+		expect(lines[0]).toContain("Agents (2 active · 1 done)");
+		expect(lines[0]).toContain("Schema ✓3");
+		// Sorted by startedAt ascending: worker-2 (t-21s), worker-1 (t-14s), explorer-1 (t-4s)
+		expect(lines[1]).toContain("worker-2");
+		expect(lines[2]).toContain("worker-1");
+		expect(lines[3]).toContain("mail -> worker-1");
 	});
 });

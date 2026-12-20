@@ -32,5 +32,6 @@
   "autoReviseWorkers": true,
   "promptSet": "auto",
   "livePanels": "on",
+  "livePanelStyle": "compact",
   "maxLinesPerBox": 4
 }

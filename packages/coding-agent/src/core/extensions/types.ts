@@ -74,6 +74,7 @@ import type {
 	CompactionEntry,
 	ContextEditEntry,
 	CustomEntry,
+	DecisionRecord,
 	ProjectedSessionEntry,
 	ReadonlySessionManager,
 	SessionEntry,
@@ -1829,6 +1830,12 @@ export interface ExtensionAPI {
 	 */
 	appendUsage(record: UsageRecord): void;
 
+	/**
+	 * Record a Schema decision entry (e.g. from an orchestrated sub-agent task contract) into the main
+	 * session's append-only Decision Timeline so `/decisions`, `<recent_decisions>`, and compaction see it.
+	 */
+	appendDecision(record: DecisionRecord): string;
+
 	// =========================================================================
 	// Session Metadata
 	// =========================================================================
@@ -2164,6 +2171,8 @@ export type UsageRecord = Pick<UsageEntry, "kind" | "provider" | "model" | "usag
 
 export type AppendUsageHandler = (record: UsageRecord) => void;
 
+export type AppendDecisionHandler = (record: DecisionRecord) => string;
+
 export type SetSessionNameHandler = (name: string) => void;
 
 export type GetSessionNameHandler = () => string | undefined;
@@ -2250,6 +2259,7 @@ export interface ExtensionActions {
 	sendUserMessage: SendUserMessageHandler;
 	appendEntry: AppendEntryHandler;
 	appendUsage: AppendUsageHandler;
+	appendDecision?: AppendDecisionHandler;
 	setSessionName: SetSessionNameHandler;
 	getSessionName: GetSessionNameHandler;
 	setLabel: SetLabelHandler;

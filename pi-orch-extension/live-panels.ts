@@ -1,6 +1,11 @@
-import type { OrchRoleName } from "./config.ts";
+import type { OrchLivePanelStyle, OrchRoleName } from "./config.ts";
 import { GLYPHS } from "./constants.ts";
 import { truncateToWidth, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+
+export type LivePanelSchemaStats = {
+	verified: number;
+	failed: number;
+};
 
 /**
  * Live sub-agent activity panels: one bordered box per running (or recently
@@ -161,6 +166,65 @@ export function renderLivePanelLines(runs: LiveRunState[], width: number, maxLin
 	return lines;
 }
 
+/**
+ * Renders ONE unified compact dashboard box with one high-signal row per visible agent,
+ * preventing vertical sprawl when 3-4 parallel sub-agents run concurrently.
+ * Returns [] when no runs are visible.
+ */
+export function renderCompactDashboardLines(
+	runs: LiveRunState[],
+	width: number,
+	schemaStats?: LivePanelSchemaStats,
+	now: number = Date.now(),
+): string[] {
+	const visible = [...runs]
+		.filter((run) => isRunVisible(run, now))
+		.sort((a, b) => a.startedAt - b.startedAt);
+	if (visible.length === 0) {
+		return [];
+	}
+
+	const activeCount = visible.filter((r) => r.status === "running").length;
+	const doneCount = visible.length - activeCount;
+	const summaryParts = [`Agents (${activeCount} active${doneCount > 0 ? ` · ${doneCount} done` : ""})`];
+	if (schemaStats && (schemaStats.verified > 0 || schemaStats.failed > 0)) {
+		const failPart = schemaStats.failed > 0 ? ` ✗${schemaStats.failed}` : "";
+		summaryParts.push(`Schema ✓${schemaStats.verified}${failPart}`);
+	}
+	const title = truncateToWidth(summaryParts.join(" · "), Math.max(0, width - 5), "…");
+	const top = `${GLYPHS.boxTopLeft}${GLYPHS.boxDash} ${title} ${GLYPHS.boxDash.repeat(Math.max(0, width - 5 - visibleWidth(title)))}${GLYPHS.boxTopRight}`;
+	const bottom = `${GLYPHS.boxBottomLeft}${GLYPHS.boxDash.repeat(Math.max(0, width - 2))}${GLYPHS.boxBottomRight}`;
+
+	const rows = visible.map((run) => {
+		const icon = formatCompactStatusIcon(run.status);
+		const elapsed = formatPanelElapsed(run, now).padStart(4, " ");
+		const latestActivity =
+			run.toolLines[run.toolLines.length - 1] ??
+			formatTextTailLine(run.textTail) ??
+			run.status;
+		const rowContent = `${icon} ${run.label} ${elapsed}  ${latestActivity}`;
+		return renderBodyLine(rowContent, width);
+	});
+
+	return [top, ...rows, bottom];
+}
+
+function formatCompactStatusIcon(status: LiveRunStatus): string {
+	switch (status) {
+		case "running":
+			return GLYPHS.inProgress;
+		case "done":
+			return GLYPHS.pass;
+		case "failed":
+		case "looping":
+		case "hard_ceiling":
+			return GLYPHS.fail;
+		case "stalled":
+		case "aborted":
+			return GLYPHS.pending;
+	}
+}
+
 function isRunVisible(run: LiveRunState, now: number): boolean {
 	if (run.status === "running" || run.finishedAt === undefined) {
 		return true;
@@ -252,12 +316,23 @@ export class SubagentLivePanelComponent implements Component {
 	private readonly runs = new Map<string, LiveRunState>();
 	private readonly tui: TUI;
 	private readonly getMaxLinesPerBox: () => number;
+	private readonly getStyle: () => OrchLivePanelStyle;
+	private readonly getSchemaStats?: () => LivePanelSchemaStats;
 	private intervalId: ReturnType<typeof setInterval> | null = null;
 	private readonly unsubscribe: () => void;
 
-	constructor(tui: TUI, getMaxLinesPerBox: () => number) {
+	constructor(
+		tui: TUI,
+		getMaxLinesPerBox: () => number,
+		options?: {
+			getStyle?: () => OrchLivePanelStyle;
+			getSchemaStats?: () => LivePanelSchemaStats;
+		},
+	) {
 		this.tui = tui;
 		this.getMaxLinesPerBox = getMaxLinesPerBox;
+		this.getStyle = options?.getStyle ?? (() => "compact");
+		this.getSchemaStats = options?.getSchemaStats;
 		this.unsubscribe = subscribeSubagentPanelEvents((event) => {
 			applySubagentPanelEvent(this.runs, event);
 			this.syncTickTimer();
@@ -292,7 +367,11 @@ export class SubagentLivePanelComponent implements Component {
 	}
 
 	render(width: number): string[] {
-		return renderLivePanelLines([...this.runs.values()], width, clampPanelMaxLines(this.getMaxLinesPerBox()));
+		const runs = [...this.runs.values()];
+		if (this.getStyle() === "compact") {
+			return renderCompactDashboardLines(runs, width, this.getSchemaStats?.());
+		}
+		return renderLivePanelLines(runs, width, clampPanelMaxLines(this.getMaxLinesPerBox()));
 	}
 
 	invalidate(): void {

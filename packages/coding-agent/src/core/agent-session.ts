@@ -13,8 +13,8 @@
  * Modes use this class and add their own I/O layer on top.
  */
 
-import { readFileSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import {
 	type AfterToolCallContext,
 	type AfterToolCallResult,
@@ -3061,6 +3061,40 @@ export class AgentSession {
 	// Compaction
 	// =========================================================================
 
+	/** Build Schema-aware compaction instructions preserving recent failed decisions and shared world model. */
+	private _buildSchemaCompactionInstructions(customInstructions: string | undefined): string | undefined {
+		const schemaSettings = this.settingsManager.getSchemaDecisions();
+		if (!isSchemaDecisionTrackingEnabled(schemaSettings)) {
+			return customInstructions;
+		}
+		const extras: string[] = [];
+		const digest = this.sessionManager.getRecentDecisionsDigestBody(10);
+		if (digest) {
+			extras.push(
+				"Preserve these recent failed/revised Schema decisions in the summary so future turns do not repeat broken assumptions:",
+				digest,
+			);
+		}
+		if (schemaSettings?.worldModel !== false) {
+			const worldModelPath = join(this._cwd, ".pi", "orch", "world-model.md");
+			if (existsSync(worldModelPath)) {
+				try {
+					const raw = readFileSync(worldModelPath, "utf-8").trim();
+					if (raw.includes("- ")) {
+						extras.push(
+							"Preserve these Shared World Model verified facts, active invariants, and ruled-out hypotheses:",
+							raw.slice(0, 2000),
+						);
+					}
+				} catch {
+					// Best-effort; never fail compaction on world-model read error.
+				}
+			}
+		}
+		if (extras.length === 0) return customInstructions;
+		return [customInstructions?.trim(), extras.join("\n\n")].filter(Boolean).join("\n\n");
+	}
+
 	/** Generate Pi's built-in compaction summary for manual and automatic compaction. */
 	private async _runDefaultCompaction(
 		preparation: CompactionPreparation,
@@ -3071,12 +3105,13 @@ export class AgentSession {
 	): Promise<CompactionResult> {
 		// Resolve the request only when Pi summarizes itself: routing may call models or fail.
 		const request = await this._getSummarizationRequestAuth(model, signal);
+		const effectiveInstructions = this._buildSchemaCompactionInstructions(customInstructions);
 		return compact(
 			preparation,
 			request.model,
 			request.apiKey,
 			request.headers,
-			customInstructions,
+			effectiveInstructions,
 			signal,
 			request.thinkingLevel,
 			this.agent.streamFunction,
@@ -3756,6 +3791,14 @@ export class AgentSession {
 				appendUsage: ({ kind, provider, model, usage, note }) => {
 					const entry = this.sessionManager.appendUsage(kind, provider, model, usage, note);
 					this._emit({ type: "entry_appended", entry });
+				},
+				appendDecision: (record) => {
+					const entryId = this.sessionManager.appendDecision(record);
+					const entry = this.sessionManager.getDecision(entryId);
+					if (entry) {
+						this._emit({ type: "entry_appended", entry });
+					}
+					return entryId;
 				},
 				setSessionName: (name) => {
 					this.setSessionName(name);

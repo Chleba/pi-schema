@@ -61,6 +61,19 @@ import { createTinyFishToolDefinition, TINYFISH_TOOL_NAME } from "./tinyfish.ts"
 import { updateTodoUi } from "./todos.ts";
 import { findOverlappingPathPairs } from "./utils.ts";
 import { appendWorldModelEntry, formatWorldModelPromptSection, type WorldModelSection } from "./world-model.ts";
+import {
+	formatProjectConventionsSection,
+	loadProjectProfile,
+	resolveAutoVerifyCommand,
+	scaffoldProjectProfile,
+} from "./project-profile.ts";
+import {
+	commitFeatureWorktree,
+	createFeatureWorktree,
+	type FeatureWorktreeInfo,
+	mergeFeatureBranch,
+	removeFeatureWorktree,
+} from "./worktrees.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -120,7 +133,11 @@ interface AgentActor {
 	id: string;
 	role: AsyncAgentRole;
 	state: AgentActorState;
+	/** Effective working directory (either main repo root or isolated git worktree). */
 	cwd: string;
+	/** Main repository root (always the project root, used for world-model and git merges). */
+	rootCwd: string;
+	worktree?: FeatureWorktreeInfo;
 	model: Model<Api>;
 	effort: EffortLevel | undefined;
 	promptSet: string;
@@ -249,6 +266,7 @@ export class AgentSupervisor {
 	private readonly onActivityChange?: () => void;
 	private schemaVerifiedCount = 0;
 	private schemaFailedCount = 0;
+	private mergeQueue: Promise<void> = Promise.resolve();
 
 	constructor(
 		private readonly pi: ExtensionAPI,
@@ -363,7 +381,9 @@ export class AgentSupervisor {
 		}
 
 		// 2. Global disjoint file-scope check across ALL active workers + new workers (unless worktree isolation)
-		if (configState.merged.workerIsolation !== "worktree" && newWorkers.length > 0) {
+		const projectProfile = loadProjectProfile(ctx.cwd);
+		const effectiveIsolation = projectProfile.workerIsolation ?? configState.merged.workerIsolation;
+		if (effectiveIsolation !== "worktree" && newWorkers.length > 0) {
 			const scopeSets: string[][] = [];
 			const scopeLabels: string[] = [];
 			for (const active of activeWorkers) {
@@ -443,6 +463,10 @@ export class AgentSupervisor {
 				// ignore dispose errors
 			}
 			actor.session = undefined;
+			if (actor.worktree) {
+				await removeFeatureWorktree({ root: actor.rootCwd, worktreePath: actor.worktree.worktreePath });
+				actor.worktree = undefined;
+			}
 			emitSubagentPanelEvent({
 				type: "run_status",
 				id: actor.id,
@@ -531,10 +555,12 @@ export class AgentSupervisor {
 	): Promise<AgentActor> {
 		const baseModel = this.resolveModelForSpec(spec, ctx, configState);
 		const profile = resolveModelProfile(baseModel, ctx.cwd);
+		const projectProfile = loadProjectProfile(ctx.cwd);
+		const effectiveIsolation = projectProfile.workerIsolation ?? configState.merged.workerIsolation;
 		const requestedEffort = spec.effort ?? resolveRoleEffort(profile, spec.role);
 		const clampedEffort = clampEffortForModel(baseModel, requestedEffort);
 		const projectedModel = projectProfileSamplingOntoModel(baseModel, profile, clampedEffort);
-		const promptSetOverride = spec.promptSet ?? this.state.promptSetOverride;
+		const promptSetOverride = spec.promptSet ?? this.state.promptSetOverride ?? projectProfile.promptSet;
 
 		const loadedPrompt = await loadOrchRolePromptDetailed(spec.role, {
 			cwd: ctx.cwd,
@@ -546,11 +572,29 @@ export class AgentSupervisor {
 		});
 
 		const id = this.allocateActorId(spec.role, spec.name);
+		let actorCwd = ctx.cwd;
+		let worktreeInfo: FeatureWorktreeInfo | undefined;
+		if (effectiveIsolation === "worktree" && spec.role === "worker") {
+			worktreeInfo = await createFeatureWorktree({
+				root: ctx.cwd,
+				missionId: this.state.bootId,
+				featureId: id,
+			});
+			actorCwd = worktreeInfo.worktreePath;
+		}
+
+		const resolvedVerify =
+			spec.role === "worker"
+				? resolveAutoVerifyCommand(ctx.cwd, spec.paths ?? [], spec.verifyCommand)
+				: spec.verifyCommand?.trim() || undefined;
+
 		const actor: AgentActor = {
 			id,
 			role: spec.role,
 			state: "running",
-			cwd: ctx.cwd,
+			cwd: actorCwd,
+			rootCwd: ctx.cwd,
+			worktree: worktreeInfo,
 			model: projectedModel,
 			effort: clampedEffort,
 			promptSet: loadedPrompt.promptSet,
@@ -558,7 +602,7 @@ export class AgentSupervisor {
 			contract: {
 				plan: spec.plan?.trim() || spec.task.slice(0, 180),
 				expected: spec.expected?.trim() || "Task completes cleanly with verified concrete evidence.",
-				verifyCommand: spec.verifyCommand?.trim() || undefined,
+				verifyCommand: resolvedVerify,
 			},
 			startedAt: Date.now(),
 			toolCalls: 0,
@@ -568,6 +612,7 @@ export class AgentSupervisor {
 		};
 
 		const worldModelSection = await formatWorldModelPromptSection(ctx.cwd);
+		const projectConventionsSection = formatProjectConventionsSection(ctx.cwd);
 		const enableSubagentSchema = spec.role === "worker";
 
 		const settingsManager = SettingsManager.inMemory({
@@ -584,7 +629,7 @@ export class AgentSupervisor {
 		});
 
 		const resourceLoader = new DefaultResourceLoader({
-			cwd: ctx.cwd,
+			cwd: actorCwd,
 			agentDir: getAgentDir(),
 			settingsManager,
 			noExtensions: true,
@@ -594,7 +639,8 @@ export class AgentSupervisor {
 			systemPromptOverride: (base) =>
 				[
 					loadedPrompt.content,
-					`You are sub-agent "${actor.id}" (role=${actor.role}, model=${actor.model.id}, effort=${actor.effort ?? "off"}).`,
+					`You are sub-agent "${actor.id}" (role=${actor.role}, model=${actor.model.id}, effort=${actor.effort ?? "off"}${worktreeInfo ? `, worktree=${worktreeInfo.branchName}` : ""}).`,
+					projectConventionsSection,
 					worldModelSection,
 					base,
 				]
@@ -605,13 +651,13 @@ export class AgentSupervisor {
 
 		const customTools = this.buildSubagentTools(actor);
 		const { session } = await createAgentSession({
-			cwd: ctx.cwd,
+			cwd: actorCwd,
 			model: projectedModel,
 			modelRegistry: ctx.modelRegistry,
 			resourceLoader,
 			thinkingLevel: (clampedEffort ?? "off") as ThinkingLevel,
 			customTools,
-			sessionManager: SessionManager.inMemory(ctx.cwd),
+			sessionManager: SessionManager.inMemory(actorCwd),
 			settingsManager,
 		});
 
@@ -767,7 +813,7 @@ export class AgentSupervisor {
 			}),
 			async execute(_toolCallId, params) {
 				const res = await appendWorldModelEntry(
-					actor.cwd,
+					actor.rootCwd,
 					params.section as WorldModelSection,
 					params.entry,
 					actor.id,
@@ -930,12 +976,45 @@ export class AgentSupervisor {
 			verifyNote = `\nVerify (\`${actor.contract.verifyCommand}\`): ${check.passed ? "PASS" : "FAIL"}\n${check.output}`;
 		}
 
-		const actualSummary = `${finalText}${verifyNote}`.trim();
+		const actualSummaryBase = `${finalText}${verifyNote}`.trim();
+		let actualSummary = actualSummaryBase;
+
+		// If worker ran inside an isolated git worktree and passed verify, sequentially
+		// commit + merge its branch into the main tree before reporting success.
+		if (passed && actor.worktree) {
+			const mergeResult = await this.commitAndMergeWorktree(actor);
+			if (!mergeResult.ok) {
+				passed = false;
+				actualSummary = `${actualSummaryBase}\nWorktree merge failed: ${mergeResult.reason}`.trim();
+			} else if (mergeResult.note) {
+				actualSummary = `${actualSummaryBase}\n${mergeResult.note}`.trim();
+			}
+		}
+
 		actor.lastActual = actualSummary;
 		actor.verified = passed;
 
-		// Schema 1st-failure automatic self-revision on the same warm worker session
-		if (!passed && actor.role === "worker" && actor.autoReviseWorkers && actor.attemptCount < 2) {
+		// Mirror top-level micro-task contract verdict into the main session's Schema Decision Timeline
+		try {
+			this.pi.appendDecision({
+				planId: `orch-${actor.id}-a${actor.attemptCount}`,
+				label: `agent:${actor.id} (${actor.role})`,
+				plan: actor.contract.plan,
+				expected: actor.contract.expected,
+				actual: actualSummary.slice(0, 600),
+				outcome: passed ? "success" : "failure",
+				revision: passed
+					? undefined
+					: actor.attemptCount >= 2
+						? `Escalated after ${actor.attemptCount} failed attempts`
+						: "Triggering Schema self-revision",
+			});
+		} catch {
+			// Mirroring must never break sub-agent settlement.
+		}
+
+		// Schema 1st-failure automatic self-revision on the same warm worker session (skip if worktree conflict)
+		if (!passed && actor.role === "worker" && actor.autoReviseWorkers && actor.attemptCount < 2 && !actualSummary.includes("Worktree merge failed:")) {
 			actor.attemptCount += 1;
 			actor.report = undefined;
 			emitSubagentPanelEvent({
@@ -998,7 +1077,7 @@ export class AgentSupervisor {
 
 			// Record failed hypothesis in shared world model (Schema P2/P3)
 			await appendWorldModelEntry(
-				actor.cwd,
+				actor.rootCwd,
 				"ruled_out",
 				`Plan "${actor.contract.plan.slice(0, 100)}" failed (${actor.attemptCount}x): ${actualSummary.slice(0, 140)}`,
 				actor.id,
@@ -1038,6 +1117,56 @@ export class AgentSupervisor {
 			this.bus.flushMainWakeups();
 		}
 		this.onActivityChange?.();
+	}
+
+	/** Serialize worktree commit + merge into the main tree so parallel workers never race git index locks. */
+	private async commitAndMergeWorktree(actor: AgentActor): Promise<{ ok: boolean; note?: string; reason?: string }> {
+		const wt = actor.worktree;
+		if (!wt) return { ok: true };
+
+		let result: { ok: boolean; note?: string; reason?: string } = { ok: true };
+		const prev = this.mergeQueue;
+		const next = prev
+			.catch(() => {})
+			.then(async () => {
+				try {
+					const commitRes = await commitFeatureWorktree({
+						root: actor.rootCwd,
+						worktreePath: wt.worktreePath,
+						message: `orch(${actor.id}): ${actor.contract.plan.slice(0, 72)}`,
+					});
+					if (!commitRes.committed) {
+						await removeFeatureWorktree({ root: actor.rootCwd, worktreePath: wt.worktreePath });
+						actor.worktree = undefined;
+						result = { ok: true, note: `Worktree ${wt.branchName}: no file changes to merge.` };
+						return;
+					}
+					const mergeRes = await mergeFeatureBranch({
+						root: actor.rootCwd,
+						branchName: wt.branchName,
+					});
+					if (mergeRes.merged) {
+						await removeFeatureWorktree({ root: actor.rootCwd, worktreePath: wt.worktreePath });
+						actor.worktree = undefined;
+						result = { ok: true, note: `Merged worktree branch ${wt.branchName} cleanly into main tree.` };
+					} else {
+						const conflicts = mergeRes.conflictPaths?.join(", ") || "unknown conflict";
+						result = {
+							ok: false,
+							reason: `Merge conflict merging ${wt.branchName} (conflicts: ${conflicts}). Worktree preserved at ${wt.worktreePath} for manual steering.`,
+						};
+					}
+				} catch (error) {
+					const message = error instanceof Error ? error.message : String(error);
+					result = {
+						ok: false,
+						reason: `${message} (worktree preserved at ${wt.worktreePath})`,
+					};
+				}
+			});
+		this.mergeQueue = next;
+		await next;
+		return result;
 	}
 }
 
@@ -1300,6 +1429,40 @@ export function registerAsyncOrchestrator(
 				content: [{ type: "text", text: `Task board updated: ${completed}/${todos.length} completed, ${active} in progress.` }],
 				details: { todos },
 			};
+		},
+	});
+
+	// Inspect or initialize per-project profile (<cwd>/.pi/project.json)
+	pi.registerCommand("orch-project", {
+		description: "Inspect or scaffold per-project Orch preset (.pi/project.json: auto-verify, promptSet, worktree isolation, conventions, skills)",
+		getArgumentCompletions: (prefix) => {
+			const opts = ["init", "init force"].filter((v) => v.startsWith(prefix)).map((v) => ({ value: v, label: v }));
+			return opts.length > 0 ? opts : null;
+		},
+		handler: async (args, ctx) => {
+			const parts = args.trim().split(/\s+/).filter(Boolean);
+			if (parts[0] === "init") {
+				const force = parts[1] === "force";
+				const res = await scaffoldProjectProfile(ctx.cwd, force);
+				ctx.ui.notify(
+					res.written
+						? `Created project profile at ${res.path}\n${JSON.stringify(res.profile, null, 2)}`
+						: `Project profile already exists at ${res.path}. Run '/orch-project init force' to overwrite.`,
+					res.written ? "info" : "warning",
+				);
+				return;
+			}
+			const profile = loadProjectProfile(ctx.cwd);
+			const lines = [
+				`Project: ${profile.name} (${profile.detectedKind})`,
+				`File: ${profile.path} (${profile.exists ? "present" : "auto-detected defaults; run /orch-project init to customize"})`,
+				`Auto-verify: ${profile.autoVerify ? (profile.verifyCommand ?? "(none detected)") : "disabled"}`,
+				`Prompt set override: ${profile.promptSet ?? "(inherit model profile)"}`,
+				`Worker isolation override: ${profile.workerIsolation ?? "(inherit orch config)"}`,
+				`Skills: ${profile.skills.length > 0 ? profile.skills.join(", ") : "(none)"}`,
+				`Conventions: ${profile.conventions.length > 0 ? `\n  - ${profile.conventions.join("\n  - ")}` : "(none)"}`,
+			];
+			ctx.ui.notify(lines.join("\n"), "info");
 		},
 	});
 

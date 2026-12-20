@@ -32,6 +32,8 @@ export type OrchWorkerIsolation = "shared-cwd" | "worktree";
 
 export type OrchLivePanels = "on" | "off";
 
+export type OrchLivePanelStyle = "compact" | "boxes";
+
 export type OrchSubagentRoleTimeouts = {
 	/** Stall/silence window for normal sub-agent prompt calls (ms). Resets on every stream event; fires only when the sub-agent goes quiet. */
 	promptMs: number;
@@ -65,6 +67,7 @@ export type OrchConfig = {
 	maxParallelWorkers: number;
 	workerIsolation: OrchWorkerIsolation;
 	livePanels: OrchLivePanels;
+	livePanelStyle: OrchLivePanelStyle;
 	maxLinesPerBox: number;
 	maxPeerMessagesPerAgent: number;
 	wakeupCoalesceMs: number;
@@ -81,6 +84,7 @@ export type OrchConfigOverrides = {
 	maxParallelWorkers?: number;
 	workerIsolation?: OrchWorkerIsolation;
 	livePanels?: OrchLivePanels;
+	livePanelStyle?: OrchLivePanelStyle;
 	maxLinesPerBox?: number;
 	maxPeerMessagesPerAgent?: number;
 	wakeupCoalesceMs?: number;
@@ -142,6 +146,7 @@ export const ORCH_CONFIG_KEYS = [
 	"maxParallelWorkers",
 	"workerIsolation",
 	"livePanels",
+	"livePanelStyle",
 	"maxLinesPerBox",
 	"maxPeerMessagesPerAgent",
 	"wakeupCoalesceMs",
@@ -269,6 +274,10 @@ export const ORCH_CONFIG_KEY_INFO: Record<
 	},
 	"livePanels": {
 		description: "Show a live activity panel above the editor while Orch sub-agents run: on or off",
+		valueType: "string",
+	},
+	"livePanelStyle": {
+		description: 'Live panel layout style: "compact" (single unified multi-agent box) or "boxes" (one box per agent)',
 		valueType: "string",
 	},
 	"maxLinesPerBox": {
@@ -416,6 +425,7 @@ const DEFAULT_ORCH_CONFIG: OrchConfig = {
 	maxParallelWorkers: 4,
 	workerIsolation: "shared-cwd",
 	livePanels: "on",
+	livePanelStyle: "compact",
 	maxLinesPerBox: 5,
 	maxPeerMessagesPerAgent: 12,
 	wakeupCoalesceMs: 350,
@@ -525,6 +535,8 @@ export function getEffectiveOrchConfigValue(config: OrchConfig, key: OrchConfigK
 			return config.workerIsolation;
 		case "livePanels":
 			return config.livePanels;
+		case "livePanelStyle":
+			return config.livePanelStyle;
 		case "maxLinesPerBox":
 			return config.maxLinesPerBox;
 		case "maxPeerMessagesPerAgent":
@@ -871,6 +883,18 @@ function normalizeOrchConfigOverrides(
 		}
 	}
 
+	const livePanelStyleValue = value.livePanelStyle;
+	if (livePanelStyleValue !== undefined) {
+		const style = getStringValue(livePanelStyleValue, `${label}.livePanelStyle`, warnings);
+		if (style !== undefined) {
+			if (style === "compact" || style === "boxes") {
+				overrides.livePanelStyle = style as OrchLivePanelStyle;
+			} else {
+				warnings.push(`${label}.livePanelStyle must be one of "compact" or "boxes".`);
+			}
+		}
+	}
+
 	const maxLinesPerBoxValue = value.maxLinesPerBox;
 	if (maxLinesPerBoxValue !== undefined) {
 		if (typeof maxLinesPerBoxValue === "number" && Number.isFinite(maxLinesPerBoxValue)) {
@@ -1106,6 +1130,9 @@ function applyOrchConfigOverrides(base: OrchConfig, overrides: OrchConfigOverrid
 	if (overrides.livePanels !== undefined) {
 		next.livePanels = overrides.livePanels;
 	}
+	if (overrides.livePanelStyle !== undefined) {
+		next.livePanelStyle = overrides.livePanelStyle;
+	}
 	if (overrides.maxLinesPerBox !== undefined) {
 		next.maxLinesPerBox = overrides.maxLinesPerBox;
 	}
@@ -1287,6 +1314,9 @@ function setValueInOverrides(overrides: OrchConfigOverrides, key: OrchConfigKey,
 			return;
 		case "livePanels":
 			overrides.livePanels = value as string as OrchLivePanels;
+			return;
+		case "livePanelStyle":
+			overrides.livePanelStyle = value as string as OrchLivePanelStyle;
 			return;
 		case "maxLinesPerBox":
 			overrides.maxLinesPerBox = clampOrchMaxLinesPerBox(value as number);
