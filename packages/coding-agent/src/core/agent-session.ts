@@ -2219,10 +2219,11 @@ export class AgentSession {
 
 		// Auto-continuation: if the agent declared plan/expected but included
 		// no tool calls, check whether it indicates completion. Only nag
-		// when the agent clearly intends to continue working (no completion
-		// signals). Plan/expected without tool calls is valid when the agent
-		// is genuinely done — it should not be forced to produce tool calls.
+		// when the turn finished normally (`stopReason === "stop"`) and the
+		// agent clearly intends to continue working — never after a stream
+		// error, abort, or max-token truncation where tool calls were cut off.
 		if (
+			message.stopReason === "stop" &&
 			isSchemaDecisionTrackingEnabled(this.settingsManager.getSchemaDecisions()) &&
 			message.content.some((c) => c.type === "text") &&
 			!message.content.some((c) => c.type === "toolCall")

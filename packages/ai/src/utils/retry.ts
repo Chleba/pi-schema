@@ -85,6 +85,8 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
 	// Other gateway upstream failures relayed as `response.failed` error codes (#10920).
 	"upstream.?request.?failed",
 	"upstream_stream_read_error",
+	"backend_stream_truncated",
+	"backend cut the stream",
 	"stream was interrupted",
 	"http/?2 stream failed",
 	// e.g. "upstream_error: upstream SSE stream failed" (#12605).
