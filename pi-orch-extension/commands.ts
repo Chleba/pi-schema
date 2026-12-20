@@ -466,7 +466,7 @@ function buildOrchHelpText(): string {
 		`  /orch-todos [clear]`,
 		`  /orch-project [init [force]]`,
 		`  /prompt-set [auto|<name>]`,
-		`  /revamp <prompt>`,
+		`  /revamp [auto|complex|always|manual|off|<prompt>]`,
 		`  /profile  |  /params`,
 		`  /${ORCH_COMMANDS.takeover} [prompt]`,
 		"",

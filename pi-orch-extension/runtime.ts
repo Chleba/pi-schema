@@ -2,6 +2,7 @@ import type { WriteStream } from "node:fs";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
+import type { PromptRewriterMode } from "../pi-chleba-extensions/lib/model-profile-loader.ts";
 import { ORCH_ROLE_NAMES, type OrchLoadedConfig, type OrchRoleName } from "./config.ts";
 import { ORCH_COMMANDS, ORCH_EXTENSION_ID, ORCH_EXTENSION_NAME, ORCH_EXTENSION_VERSION } from "./constants.ts";
 import type { MissionFeaturesStateFile, MissionLiveState } from "./mission-types.ts";
@@ -94,6 +95,8 @@ export type OrchRuntimeState = {
 	lastSessionStartedAt?: string;
 	/** Session-level prompt set override (`undefined` or `"auto"` matches model profile). */
 	promptSetOverride?: string;
+	/** Session-level auto-revamp mode override (`undefined` follows model profile). */
+	revampModeOverride?: PromptRewriterMode;
 	/** Short summary of the most recent Prompt Rewriter run for footer/status display. */
 	lastRevampSummary?: string;
 	/** Number of currently running or waiting_reply async sub-agents. */

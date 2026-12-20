@@ -25,6 +25,7 @@ import { Type } from "typebox";
 import {
 	clampEffortForModel,
 	type EffortLevel,
+	type PromptRewriterMode,
 	projectProfileSamplingOntoModel,
 	resolveModelProfile,
 } from "../pi-chleba-extensions/lib/model-profile-loader.ts";
@@ -68,6 +69,32 @@ export interface RevampedPromptSpec {
 }
 
 export const ORCH_REVAMP_TOOL_NAME = "orch_revamp_prompt";
+
+export const REVAMP_MODE_CHOICES = ["auto", "complex", "always", "manual", "off"] as const;
+export type RevampModeChoice = (typeof REVAMP_MODE_CHOICES)[number];
+
+/** Parse a single-word `/revamp` mode argument (`auto|off|manual|complex|always`); returns undefined for free-text prompts. */
+export function parseRevampModeArg(raw: string): RevampModeChoice | undefined {
+	const trimmed = raw.trim().toLowerCase();
+	if (
+		trimmed === "auto" ||
+		trimmed === "off" ||
+		trimmed === "manual" ||
+		trimmed === "complex" ||
+		trimmed === "always"
+	) {
+		return trimmed;
+	}
+	return undefined;
+}
+
+/** Resolve the effective auto-revamp mode from the session override and active model profile. */
+export function resolveEffectiveRevampMode(
+	profileMode: PromptRewriterMode,
+	sessionOverride?: PromptRewriterMode,
+): PromptRewriterMode {
+	return sessionOverride ?? profileMode;
+}
 
 const TRIVIAL_CONFIRMATIONS = /^(y|yes|ok|okay|sure|continue|go|go ahead|do it|proceed|thanks|thank you|nope|no|cancel|stop)\b[.!?]*$/i;
 const MULTI_STEP_SIGNALS = /\b(implement|build|refactor|rework|redesign|add|fix|create|migrate|optimize|debug|investigate|compare|test|document|plan|architect|split|parallel|update)\b/i;
@@ -308,14 +335,14 @@ export async function runPromptRewriter(options: RunPromptRewriterOptions): Prom
 		],
 	};
 
-	const timeoutSignal = AbortSignal.timeout(25_000);
+	const timeoutSignal = AbortSignal.timeout(12_000);
 	const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
 
 	const stream = options.modelRegistry.streamSimple(rewriterModel, context, {
 		...(rewriterEffort && rewriterEffort !== "off"
 			? { reasoning: rewriterEffort as Exclude<ThinkingLevel, "off"> }
 			: {}),
-		maxTokens: 2048,
+		maxTokens: 1024,
 		signal,
 	});
 	const response = await stream.result();
@@ -411,12 +438,13 @@ export function registerPromptRewriter(pi: ExtensionAPI, state: OrchRuntimeState
 		if (!model) return;
 
 		const profile = resolveModelProfile(model, ctx.cwd);
+		const effectiveMode = resolveEffectiveRevampMode(profile.promptRewriter.mode, state.revampModeOverride);
 		const prompt = event.prompt;
 
 		// Fast path for trivial/latency-sensitive prompts: drop to quick effort (`low`) with zero extra LLM call.
 		if (
-			profile.promptRewriter.mode !== "off" &&
-			profile.promptRewriter.mode !== "manual" &&
+			effectiveMode !== "off" &&
+			effectiveMode !== "manual" &&
 			isQuickLatencyPrompt(prompt, profile.promptRewriter.minPromptCharsForAuto)
 		) {
 			const quickEffort = clampEffortForModel(model, profile.effortPolicy.quick);
@@ -430,7 +458,7 @@ export function registerPromptRewriter(pi: ExtensionAPI, state: OrchRuntimeState
 		if (
 			!shouldAutoRevampPrompt(
 				prompt,
-				profile.promptRewriter.mode,
+				effectiveMode,
 				profile.promptRewriter.minPromptCharsForAuto,
 			)
 		) {
@@ -438,6 +466,9 @@ export function registerPromptRewriter(pi: ExtensionAPI, state: OrchRuntimeState
 		}
 
 		try {
+			if (ctx.hasUI) {
+				ctx.ui.setWorkingMessage("Revamping prompt (low effort)…");
+			}
 			const spec = await runPromptRewriter({
 				prompt,
 				targetModel: model,
@@ -462,6 +493,10 @@ export function registerPromptRewriter(pi: ExtensionAPI, state: OrchRuntimeState
 		} catch {
 			// Auto-revamp is strictly best-effort; never block or fail the user's turn.
 			return;
+		} finally {
+			if (ctx.hasUI) {
+				ctx.ui.setWorkingMessage();
+			}
 		}
 	});
 
@@ -521,15 +556,79 @@ export function registerPromptRewriter(pi: ExtensionAPI, state: OrchRuntimeState
 		},
 	});
 
-	// Interactive /revamp command.
+	// Interactive /revamp command: switch session auto-revamp mode OR revamp a one-off prompt.
 	pi.registerCommand("revamp", {
-		description: "Revamp a prompt for the active model (structure, few-shot, short-task steps, per-request effort) and optionally run it",
+		description:
+			"Switch session auto-revamp mode (auto|complex|always|manual|off) or revamp a prompt for the active model",
+		getArgumentCompletions: (prefix) => {
+			const lower = prefix.toLowerCase();
+			const matches = REVAMP_MODE_CHOICES.filter((m) => m.startsWith(lower)).map((m) => ({
+				value: m,
+				label: m,
+			}));
+			return matches.length > 0 ? matches : null;
+		},
 		handler: async (args, ctx) => {
 			const raw = args.trim();
+			const profile = resolveModelProfile(ctx.model, ctx.cwd);
+			const profileMode = profile.promptRewriter.mode;
+			const activeMode = resolveEffectiveRevampMode(profileMode, state.revampModeOverride);
+
+			const applyMode = (choice: RevampModeChoice): void => {
+				if (choice === "auto") {
+					state.revampModeOverride = undefined;
+					const msg = `Auto-revamp mode reset to profile default ("${profileMode}") for subsequent prompts.`;
+					if (ctx.hasUI) ctx.ui.notify(msg, "info");
+					else process.stdout.write(`${msg}\n`);
+					return;
+				}
+				state.revampModeOverride = choice;
+				const desc =
+					choice === "off"
+						? "disabled"
+						: choice === "manual"
+							? "manual only (/revamp <prompt> and orch_revamp_prompt tool)"
+							: choice === "always"
+								? "every non-trivial prompt auto-revamped"
+								: "complex/multi-step prompts auto-revamped; quick prompts use low effort";
+				const msg = `Auto-revamp mode set to "${choice}" (${desc}) for subsequent prompts.`;
+				if (ctx.hasUI) ctx.ui.notify(msg, "info");
+				else process.stdout.write(`${msg}\n`);
+			};
+
+			// 1. No args -> show active mode and interactive mode picker.
 			if (!raw) {
-				ctx.ui.notify("Usage: /revamp <your prompt>", "warning");
+				if (!ctx.hasUI) {
+					process.stdout.write(
+						`Auto-revamp mode: ${activeMode} (override: ${state.revampModeOverride ?? "auto"}, profile default: ${profileMode})\nUsage: /revamp [auto|complex|always|manual|off|<prompt>]\n`,
+					);
+					return;
+				}
+				const options = [
+					`auto (profile default: ${profileMode})${state.revampModeOverride === undefined ? " (active)" : ""}`,
+					`complex — auto-revamp complex/multi-step prompts, low effort on quick${state.revampModeOverride === "complex" ? " (active)" : ""}`,
+					`always — auto-revamp every non-trivial prompt${state.revampModeOverride === "always" ? " (active)" : ""}`,
+					`manual — only when running /revamp <prompt> or tool${state.revampModeOverride === "manual" ? " (active)" : ""}`,
+					`off — disable auto-revamp & automatic effort switching${state.revampModeOverride === "off" ? " (active)" : ""}`,
+				];
+				const picked = await ctx.ui.select(
+					`Auto-revamp mode (active: ${activeMode}${state.revampModeOverride ? ", session override" : ", from profile"})`,
+					options,
+				);
+				if (!picked) return;
+				const modeToken = parseRevampModeArg(picked.split(/\s+/)[0] ?? "");
+				if (modeToken) applyMode(modeToken);
 				return;
 			}
+
+			// 2. Single mode keyword -> switch session mode for subsequent prompts.
+			const modeArg = parseRevampModeArg(raw);
+			if (modeArg !== undefined) {
+				applyMode(modeArg);
+				return;
+			}
+
+			// 3. Free-text prompt -> preview and optionally run revamped prompt.
 			if (!ctx.model) {
 				ctx.ui.notify("No active model selected.", "warning");
 				return;

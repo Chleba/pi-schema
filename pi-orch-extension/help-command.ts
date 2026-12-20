@@ -70,7 +70,8 @@ export function buildHelpLines(topic: HelpTopic, snap: HelpContextSnapshot): Hel
 			{ kind: "section", title: "Model Prompt Sets & Auto Prompt Rewriter" },
 			{ kind: "note", text: `Active set: ${snap.promptSet} (rewriter: ${snap.rewriterMode}) · Available: ${snap.availablePromptSets.join(", ") || "_base"}` },
 			{ kind: "entry", command: "/prompt-set [auto|<name>]", detail: "Switch model-specific orchestration prompts (~/.pi/agent/prompts/<set>/)" },
-			{ kind: "entry", command: "/revamp <prompt>", detail: "Run low-effort Prompt Architect to structure task/constraints/few-shot/short steps + effort, preview & run" },
+			{ kind: "entry", command: "/revamp [auto|complex|always|manual|off]", detail: "Inspect or switch live session auto-revamp mode for subsequent prompts" },
+			{ kind: "entry", command: "/revamp <prompt>", detail: "Run low-effort Prompt Architect on a one-off prompt to preview, edit, and run" },
 			{ kind: "entry", command: "orch_revamp_prompt (tool)", detail: "Orchestrator self-prepares detailed model-tailored briefs before spawning dynamic short-task agents" },
 			{ kind: "note", text: "Auto mode: complex prompts auto-revamp; quick one-liners drop to 'low' effort automatically." },
 			{ kind: "note", text: "Editable prompt dirs: ~/.pi/agent/prompts/{_base,nemochonk-nano,qwen4-35b,glm-5.3-flash}/ (supports {{include:...}})" },
@@ -164,7 +165,9 @@ function captureSnapshot(pi: ExtensionAPI, ctx: ExtensionCommandContext, state: 
 		activeAgents: state.activeAsyncAgents,
 		schemaVerified: state.schemaVerifiedCount,
 		schemaFailed: state.schemaFailedCount,
-		rewriterMode: profile.promptRewriter.mode,
+		rewriterMode: state.revampModeOverride
+			? `${state.revampModeOverride} (override)`
+			: profile.promptRewriter.mode,
 	};
 }
 

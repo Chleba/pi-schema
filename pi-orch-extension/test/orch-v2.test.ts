@@ -28,6 +28,8 @@ import {
 	formatRevampedSystemInjection,
 	isQuickLatencyPrompt,
 	parseRevampedPromptSpec,
+	parseRevampModeArg,
+	resolveEffectiveRevampMode,
 	shouldAutoRevampPrompt,
 } from "../prompt-rewriter.ts";
 import { createRuntimeState, setRuntimeTodos } from "../runtime.ts";
@@ -93,6 +95,13 @@ describe("Orch v2 — Model Profiles, Prompt Sets, Rewriter, AgentBus & World Mo
 	});
 
 	it("classifies auto-revamp complexity and parses RevampedPromptSpec clamping efforts", () => {
+		expect(parseRevampModeArg("complex")).toBe("complex");
+		expect(parseRevampModeArg("OFF")).toBe("off");
+		expect(parseRevampModeArg("auto")).toBe("auto");
+		expect(parseRevampModeArg("complex refactor of auth retry loop")).toBeUndefined();
+		expect(resolveEffectiveRevampMode("complex", undefined)).toBe("complex");
+		expect(resolveEffectiveRevampMode("complex", "off")).toBe("off");
+
 		expect(shouldAutoRevampPrompt("yes", "complex", 36)).toBe(false);
 		expect(shouldAutoRevampPrompt("/reload", "complex", 36)).toBe(false);
 		expect(isQuickLatencyPrompt("what time is it?", 36)).toBe(true);

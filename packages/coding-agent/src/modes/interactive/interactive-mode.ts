@@ -645,6 +645,8 @@ export class InteractiveMode {
 
 	// Streaming message tracking
 	private streamingComponent: AssistantMessageComponent | undefined = undefined;
+	/** User message components rendered optimistically on submit while before_agent_start hooks run. */
+	private optimisticUserComponents: Component[] = [];
 	private readonly entriesRenderedByBoundaryCompaction = new Set<string>();
 	private streamingMessage: AssistantMessage | undefined = undefined;
 
@@ -3686,6 +3688,28 @@ export class InteractiveMode {
 		if (event.type === "message_start" || event.type === "agent_settled") this.programResume?.reportIfNone();
 
 		switch (event.type) {
+			case "user_prompt_submitted": {
+				this.clearOptimisticUserMessage();
+				const beforeCount = this.chatContainer.children.length;
+				this.addMessageToChat({
+					role: "user",
+					content: [{ type: "text", text: event.text }],
+					timestamp: Date.now(),
+				});
+				this.optimisticUserComponents = this.chatContainer.children.slice(beforeCount);
+				if (this.workingVisible && this.activeStatusIndicator?.kind !== "working") {
+					this.showWorkingStatusIndicator();
+				}
+				this.ui.requestRender();
+				break;
+			}
+
+			case "user_prompt_cancelled":
+				this.clearOptimisticUserMessage();
+				this.clearStatusIndicator();
+				this.ui.requestRender();
+				break;
+
 			case "agent_start":
 				this.pendingTools.clear();
 				// Restore main escape handler if retry handler is still active
@@ -3780,6 +3804,7 @@ export class InteractiveMode {
 					this.addMessageToChat(event.message);
 					this.ui.requestRender();
 				} else if (event.message.role === "user") {
+					this.clearOptimisticUserMessage();
 					this.addMessageToChat(event.message);
 					this.updatePendingMessagesDisplay();
 					this.ui.requestRender();
@@ -4171,6 +4196,13 @@ export class InteractiveMode {
 		}
 
 		this.chatContainer.addChild(component);
+	}
+
+	private clearOptimisticUserMessage(): void {
+		for (const component of this.optimisticUserComponents) {
+			this.chatContainer.removeChild(component);
+		}
+		this.optimisticUserComponents = [];
 	}
 
 	private addMessageToChat(

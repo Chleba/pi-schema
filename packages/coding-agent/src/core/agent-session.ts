@@ -252,7 +252,9 @@ export type AgentSessionEvent =
 			reason: "manual" | "threshold" | "overflow";
 	  }
 	| { type: "summarization_retry_finished" }
-	| { type: "bash_execution_update"; id?: string; delta: string };
+	| { type: "bash_execution_update"; id?: string; delta: string }
+	| { type: "user_prompt_submitted"; text: string }
+	| { type: "user_prompt_cancelled" };
 
 /** Listener function for agent session events */
 export type AgentSessionEventListener = (event: AgentSessionEvent) => void;
@@ -2068,10 +2070,18 @@ export class AgentSession {
 	private async _startRun(trigger: BeforeAgentStartTrigger, onStarted?: () => void): Promise<void> {
 		this._isAgentRunActive = true;
 		this._agentRunAbortRequested = false;
+		// Surface the user's prompt to interactive UIs immediately before before_agent_start
+		// hooks (e.g. prompt rewriter, memory retrieval) or compaction run.
+		if (trigger.messageType === "user") {
+			this._emit({ type: "user_prompt_submitted", text: trigger.prompt });
+		}
 		let messages: AgentMessage[];
 		try {
 			messages = await this._prepareRun(trigger);
 		} catch (error) {
+			if (trigger.messageType === "user") {
+				this._emit({ type: "user_prompt_cancelled" });
+			}
 			this._isAgentRunActive = false;
 			this._flushPendingBashMessages();
 			this._flushPendingCustomMessages();
