@@ -447,7 +447,8 @@ function parseStartMustReadFiles(args: string): string[] {
 
 function buildOrchHelpText(): string {
 	return [
-		"Usage:",
+		"Usage (run /help for the interactive full reference):",
+		`  /help [all|orch|prompts|schema|models|project]`,
 		`  /${ORCH_COMMANDS.main}`,
 		`  /${ORCH_COMMANDS.main} ${ORCH_COMMANDS.goal} <goal>`,
 		`  /${ORCH_COMMANDS.main} ${ORCH_COMMANDS.goal} status`,
@@ -461,6 +462,12 @@ function buildOrchHelpText(): string {
 		`  /${ORCH_COMMANDS.main} reload`,
 		`  /${ORCH_COMMANDS.start} [must-read-file ...]`,
 		`  /${ORCH_COMMANDS.model} [user|project] [role] [provider/model]`,
+		`  /orch-mail`,
+		`  /orch-todos [clear]`,
+		`  /orch-project [init [force]]`,
+		`  /prompt-set [auto|<name>]`,
+		`  /revamp <prompt>`,
+		`  /profile  |  /params`,
 		`  /${ORCH_COMMANDS.takeover} [prompt]`,
 		"",
 		buildConfigKeyListText(),

@@ -11,6 +11,7 @@ import {
 	resolveModelProfile,
 } from "../../pi-chleba-extensions/lib/model-profile-loader.ts";
 import { AgentBus, type AgentMail, formatMailDigestForMain } from "../agent-bus.ts";
+import { buildHelpLines, formatPlainHelp, HELP_TOPICS } from "../help-command.ts";
 import { applySubagentPanelEvent, renderCompactDashboardLines, type LiveRunState } from "../live-panels.ts";
 import {
 	formatProjectConventionsSection,
@@ -322,5 +323,33 @@ describe("Orch v2 — Model Profiles, Prompt Sets, Rewriter, AgentBus & World Mo
 		expect(lines[1]).toContain("thinking…");
 		expect(lines[2]).toContain("? w2");
 		expect(lines[3]).toContain("done (1 tools · grep auth)");
+	});
+
+	it("builds structured and plain /help output for all topics", () => {
+		const snap = {
+			modelRef: "chd-gateway/nemochonk-nano-95b",
+			effort: "high",
+			promptSet: "nemochonk-nano",
+			availablePromptSets: ["_base", "nemochonk-nano", "qwen4-35b"],
+			projectName: "pi-chleba",
+			projectKind: "typescript",
+			autoVerify: "./node_modules/.bin/tsc --noEmit",
+			activeAgents: 2,
+			schemaVerified: 4,
+			schemaFailed: 1,
+			rewriterMode: "complex",
+		};
+		for (const topic of HELP_TOPICS) {
+			const lines = buildHelpLines(topic, snap);
+			expect(lines.length).toBeGreaterThan(3);
+			const plain = formatPlainHelp(topic, snap);
+			expect(plain).toContain("pi-chleba Help");
+		}
+		const allPlain = formatPlainHelp("all", snap);
+		expect(allPlain).toContain("agent_spawn");
+		expect(allPlain).toContain("/revamp");
+		expect(allPlain).toContain("/decisions");
+		expect(allPlain).toContain("/profile");
+		expect(allPlain).toContain("/orch-project");
 	});
 });

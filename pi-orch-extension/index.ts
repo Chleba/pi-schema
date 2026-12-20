@@ -5,6 +5,7 @@ import { loadOrchConfig } from "./config.ts";
 import { ORCH_WIDGET_IDS } from "./constants.ts";
 import { registerOrchCommands } from "./commands.ts";
 import { registerOrchFooter } from "./footer.ts";
+import { registerHelpCommand } from "./help-command.ts";
 import { registerImagePasteAttachments } from "./image-paste.ts";
 import { registerInteractiveOrch } from "./interactive.ts";
 import { registerGoalCommand } from "./mission.ts";
@@ -38,6 +39,7 @@ export default function orchExtension(pi: ExtensionAPI): void {
 	registerInteractiveOrch(pi, runtimeState);
 	registerAsyncOrchestrator(pi, runtimeState, () => footerControl.notifyActivity());
 	registerPromptRewriter(pi, runtimeState);
+	registerHelpCommand(pi, runtimeState);
 
 	pi.on("session_start", async (event, ctx) => {
 		resetRuntimeTodos(runtimeState);
