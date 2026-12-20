@@ -12,6 +12,7 @@ maintains those links.
 | -------------- | -------------------------------- |
 | `settings.json` | `settings.json` |
 | `model-profiles.json` | `model-profiles.json` |
+| `hermes-memory-config.json` | `hermes-memory-config.json` |
 | `prompts/` (whole dir) | `prompts` |
 | `orch/config.json` | `orch/config.json` |
 | `themes/chleba-dark.json` | `themes/chleba-dark.json` |

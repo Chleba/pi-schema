@@ -7,6 +7,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { format as formatConsoleArgs } from "node:util";
 import type { AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
 import {
@@ -647,6 +648,14 @@ export class InteractiveMode {
 	private streamingComponent: AssistantMessageComponent | undefined = undefined;
 	/** User message components rendered optimistically on submit while before_agent_start hooks run. */
 	private optimisticUserComponents: Component[] = [];
+	/** Saved native console methods while TUI owns stdout/stderr so stray extension logs cannot corrupt rendering. */
+	private originalConsole?: {
+		log: typeof console.log;
+		info: typeof console.info;
+		warn: typeof console.warn;
+		error: typeof console.error;
+	};
+	private handlingConsoleCapture = false;
 	private readonly entriesRenderedByBoundaryCompaction = new Set<string>();
 	private streamingMessage: AssistantMessage | undefined = undefined;
 
@@ -1056,7 +1065,48 @@ export class InteractiveMode {
 		}
 	}
 
+	private installConsoleCapture(): void {
+		if (this.originalConsole) return;
+		this.originalConsole = {
+			log: console.log,
+			info: console.info,
+			warn: console.warn,
+			error: console.error,
+		};
+		const route = (kind: "status" | "warning" | "error", args: unknown[]): void => {
+			if (this.handlingConsoleCapture) return;
+			const text = formatConsoleArgs(...args).trim();
+			if (!text) return;
+			this.handlingConsoleCapture = true;
+			try {
+				if (kind === "error") {
+					this.showError(text);
+				} else if (kind === "warning") {
+					this.showWarning(text);
+				} else {
+					this.showStatus(text);
+				}
+			} finally {
+				this.handlingConsoleCapture = false;
+			}
+		};
+		console.log = (...args: unknown[]) => route("status", args);
+		console.info = (...args: unknown[]) => route("status", args);
+		console.warn = (...args: unknown[]) => route("warning", args);
+		console.error = (...args: unknown[]) => route("error", args);
+	}
+
+	private restoreConsoleCapture(): void {
+		if (!this.originalConsole) return;
+		console.log = this.originalConsole.log;
+		console.info = this.originalConsole.info;
+		console.warn = this.originalConsole.warn;
+		console.error = this.originalConsole.error;
+		this.originalConsole = undefined;
+	}
+
 	private stopInteractiveTui(fullscreenExitOutput: FullscreenExitOutput): void {
+		this.restoreConsoleCapture();
 		if (this.renderer.mode === "fullscreen" && fullscreenExitOutput === "transcript") {
 			while (this.renderer.hasOverlayEntries) this.renderer.hideOverlay();
 			this.switchTuiMode("regular", false, false);
@@ -1177,6 +1227,7 @@ export class InteractiveMode {
 		});
 		// Start the UI before initializing extensions so session_start handlers can use interactive dialogs
 		this.ui.start();
+		this.installConsoleCapture();
 		this.isInitialized = true;
 		this.programStatus.report();
 		this.programResume?.report();
@@ -4774,6 +4825,9 @@ export class InteractiveMode {
 		} catch {}
 		try {
 			killTrackedDetachedChildren();
+		} catch {}
+		try {
+			this.restoreConsoleCapture();
 		} catch {}
 		try {
 			this.ui.stop();

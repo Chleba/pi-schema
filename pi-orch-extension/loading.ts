@@ -1,5 +1,4 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type Component, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
 
 import { GLYPHS, ORCH_WIDGET_IDS } from "./constants.ts";
 import type { OrchRuntimeState } from "./runtime.ts";
@@ -105,75 +104,51 @@ export function renderLoadingLine(elapsed: number, startVerbIndex: number, theme
 }
 
 export function registerOrchLoadingIndicator(pi: ExtensionAPI, state: OrchRuntimeState): void {
+	let activeTimer: ReturnType<typeof setInterval> | undefined;
+
+	const stopTimer = (ctx?: ExtensionContext): void => {
+		if (activeTimer) {
+			clearInterval(activeTimer);
+			activeTimer = undefined;
+		}
+		if (ctx?.hasUI) {
+			ctx.ui.setWidget(ORCH_WIDGET_IDS.loadingIndicator, undefined);
+			ctx.ui.setWorkingMessage();
+		}
+	};
+
+	// Drive Pi's single built-in working indicator with rotating verbs + elapsed
+	// time instead of mounting a duplicate second spinner widget below it.
 	pi.on("turn_start", async (_event, ctx) => {
 		if (!ctx.hasUI) {
 			return;
 		}
+		stopTimer(ctx);
 
 		const startedAt = Date.now();
 		const startVerbIndex = Math.floor(Math.random() * LOADING_VERBS.length);
-		ctx.ui.setWidget(
-			ORCH_WIDGET_IDS.loadingIndicator,
-			(tui, theme) => new OrchLoadingComponent(tui, theme, startedAt, startVerbIndex, state),
-		);
+		const updateWorkingMessage = (): void => {
+			if (state.footer.toolActive) {
+				ctx.ui.setWorkingMessage();
+				return;
+			}
+			const elapsed = Date.now() - startedAt;
+			const verbIndex = getLoadingVerbIndex(elapsed, startVerbIndex);
+			const verb = LOADING_VERBS[verbIndex]?.[0] ?? LOADING_VERBS[0][0];
+			ctx.ui.setWorkingMessage(`${verb}${GLYPHS.ellipsis} ${formatElapsed(elapsed)}`);
+		};
+
+		updateWorkingMessage();
+		activeTimer = setInterval(updateWorkingMessage, 1000);
 	});
 
 	pi.on("turn_end", async (_event, ctx) => {
-		if (!ctx.hasUI) {
-			return;
-		}
-		ctx.ui.setWidget(ORCH_WIDGET_IDS.loadingIndicator, undefined);
+		stopTimer(ctx);
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
-		if (!ctx.hasUI) {
-			return;
-		}
-		ctx.ui.setWidget(ORCH_WIDGET_IDS.loadingIndicator, undefined);
+		stopTimer(ctx);
 	});
-}
-
-class OrchLoadingComponent implements Component {
-	private readonly intervalId: ReturnType<typeof setInterval>;
-
-	constructor(
-		private readonly tui: TUI,
-		private readonly theme: LoadingTheme,
-		private readonly startedAt: number,
-		private readonly startVerbIndex: number,
-		private readonly state: OrchRuntimeState,
-	) {
-		this.intervalId = setInterval(() => {
-			this.tui.requestRender();
-		}, SPINNER_FRAME_MS);
-	}
-
-	render(width: number): string[] {
-		// If a tool (like subagent delegation or smart friend advice) is executing,
-		// suppress this global loader to avoid duplicate spinners and visual noise.
-		if (this.state.footer.toolActive) {
-			return [];
-		}
-
-		const elapsed = Date.now() - this.startedAt;
-		const loadingLine = truncateToWidth(renderLoadingLine(elapsed, this.startVerbIndex, this.theme), width, this.theme.fg("dim", GLYPHS.ellipsis));
-		const escTag = this.theme.fg("dim", "[") + this.theme.fg("accent", "Esc") + this.theme.fg("dim", "]");
-		const rawHint = `  ${escTag} ${this.theme.fg("dim", "to interrupt")}`;
-		const hintLine = truncateToWidth(rawHint, width, this.theme.fg("dim", GLYPHS.ellipsis));
-		return [loadingLine, hintLine];
-	}
-
-	handleInput(): void {
-		// No-op.
-	}
-
-	invalidate(): void {
-		// Stateless aside from time; render reads Date.now().
-	}
-
-	dispose(): void {
-		clearInterval(this.intervalId);
-	}
 }
 
 type LoadingTheme = ExtensionContext["ui"]["theme"];

@@ -295,9 +295,10 @@ fi
 log "Linking agent config, prompts, themes, skills, and extensions into $AGENT_DIR"
 mkdir -p "$AGENT_DIR"
 
-link_into_agent "$REPO_ROOT/pi-config/settings.json"       "$AGENT_DIR/settings.json"
-link_into_agent "$REPO_ROOT/pi-config/model-profiles.json" "$AGENT_DIR/model-profiles.json"
-link_into_agent "$REPO_ROOT/pi-config/prompts"             "$AGENT_DIR/prompts"
+link_into_agent "$REPO_ROOT/pi-config/settings.json"              "$AGENT_DIR/settings.json"
+link_into_agent "$REPO_ROOT/pi-config/model-profiles.json"        "$AGENT_DIR/model-profiles.json"
+link_into_agent "$REPO_ROOT/pi-config/hermes-memory-config.json"  "$AGENT_DIR/hermes-memory-config.json"
+link_into_agent "$REPO_ROOT/pi-config/prompts"                    "$AGENT_DIR/prompts"
 link_into_agent "$REPO_ROOT/pi-config/orch/config.json"    "$AGENT_DIR/orch/config.json"
 link_into_agent "$REPO_ROOT/pi-config/skills"              "$AGENT_DIR/skills"
 link_into_agent "$REPO_ROOT/pi-config/extensions-disabled" "$AGENT_DIR/extensions-disabled"

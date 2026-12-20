@@ -1,0 +1,7 @@
+{
+  "childExtensionPaths": [
+    "~/.pi/agent/extensions/chd-gateway.ts",
+    "~/.pi/agent/extensions/ollamamq.ts"
+  ],
+  "llmThinkingOverride": "low"
+}
