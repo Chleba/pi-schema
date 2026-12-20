@@ -5,6 +5,10 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
 
 import {
+	buildChatModelFromCapabilities,
+	parseOpenAiModelCapabilities,
+} from "../../pi-chleba-extensions/lib/model-capabilities.ts";
+import {
 	applyProfileSamplingToPayload,
 	clampEffortForModel,
 	projectProfileSamplingOntoModel,
@@ -356,5 +360,56 @@ describe("Orch v2 — Model Profiles, Prompt Sets, Rewriter, AgentBus & World Mo
 		expect(allPlain).toContain("/decisions");
 		expect(allPlain).toContain("/profile");
 		expect(allPlain).toContain("/orch-project");
+	});
+
+	it("dynamically builds pi models from canonical gateway capabilities without hardcoded model names", () => {
+		const arbitraryRow = {
+			id: "my-brand-new-custom-model-v9",
+			object: "model",
+			capabilities: {
+				context_window: 1_048_576,
+				max_output_tokens: 32_768,
+				reasoning: true,
+				reasoning_efforts: ["none", "low", "high", "max"],
+				thinking_format: "openai",
+				vision: true,
+				tools: true,
+				recommended_sampling: { temperature: 1.0, top_p: 1.0, min_p: 0.005 },
+			},
+		};
+		const caps = parseOpenAiModelCapabilities(arbitraryRow);
+		expect(caps).toBeDefined();
+		const built = buildChatModelFromCapabilities(caps!, {
+			baseUrl: "http://127.0.0.1:11435/v1",
+			defaultContextWindow: 128_000,
+			defaultMaxTokens: 32_768,
+		});
+		expect(built.reasoning).toBe(true);
+		expect(built.input).toEqual(["text", "image"]);
+		expect(built.contextWindow).toBe(1_048_576);
+		expect(built.thinkingLevelMap).toEqual({
+			off: "none",
+			minimal: null,
+			low: "low",
+			medium: null,
+			high: "high",
+			xhigh: null,
+			max: "max",
+		});
+		expect(built.samplingParams).toEqual({ temperature: 1.0, top_p: 1.0, min_p: 0.005 });
+
+		// Basalt dialect without nested `capabilities` still resolves context + vision dynamically
+		const basaltCaps = parseOpenAiModelCapabilities({
+			id: "custom-basalt-model",
+			meta: { n_ctx: 262_144 },
+			architecture: { input_modalities: ["text", "image"] },
+		});
+		const basaltModel = buildChatModelFromCapabilities(basaltCaps!, {
+			defaultContextWindow: 128_000,
+			defaultMaxTokens: 32_768,
+		});
+		expect(basaltModel.contextWindow).toBe(262_144);
+		expect(basaltModel.input).toEqual(["text", "image"]);
+		expect(basaltModel.reasoning).toBe(false);
 	});
 });

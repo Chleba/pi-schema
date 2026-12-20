@@ -92,49 +92,48 @@ dialog; the agent then proceeds with stated assumptions.
 ### ollamamq
 
 No configuration needed if the dispatcher runs at the default address. On
-startup the extension queries the proxy's `/admin/models` endpoint (falling
-back to `/v1/models`) and registers every model available on any online
-backend under the `ollamamq` provider. The list is re-fetched whenever pi
-refreshes its catalogs (`/model`), so models on backends that come online later
-appear without a restart. Embedding models are filtered out, and vision support
-is detected heuristically from the model id (same rules as lmstudio). Models
-served by non-generative SystemOne/CLM backends (`clm-latest`, `clm-raw`) are
-excluded from the model list because they answer only `POST /v1/systemone` and
-can never serve a chat completion.
+startup (and on every `/model` refresh) the extension queries `/admin/models`
+for the routable non-SystemOne chat inventory in parallel with `/v1/models`
+for live per-model capability metadata (`capabilities`, `max_model_len`,
+`reasoning`, `reasoning_efforts`, `vision_enabled`, `recommended_sampling`)
+— zero hardcoded model-name tables. Falls back to `/v1/models` alone when
+`/admin/models` is unavailable. Embedding models and non-generative
+SystemOne/CLM backends are excluded automatically.
 
-Env vars (optional):
+Env vars (optional escape hatches):
 
 | Var | Default |
 | --- | ------- |
-| `OLLAMA_MQ_BASE_URL` | `http://192.168.1.23:11435` |
-| `OLLAMA_MQ_API_KEY` | `ollamaMQ` (set when the proxy runs with auth) |
+| `OLLAMA_MQ_BASE_URL` | `http://192.168.1.27:11435` |
+| `OLLAMA_MQ_API_KEY` | — (set when the proxy runs with auth) |
 | `OLLAMA_MQ_USER_ID` | `pi-<hostname>-<pid>` (auto, unique per pi instance) |
 | `OLLAMA_MQ_MAX_TOKENS` | `32768` |
-| `OLLAMA_MQ_CONTEXT_WINDOW` | `128000` |
-| `OLLAMA_MQ_MODEL_CTX` | — (per-model context windows, e.g. `"qwendoc3=262144"`) |
-| `OLLAMA_MQ_MODEL_MAXTOK` | — (per-model max output tokens) |
-| `OLLAMA_MQ_VISION_MODELS` / `OLLAMA_MQ_TEXT_ONLY_MODELS` | — (substring overrides for vision detection) |
-
-> Tip: set per-model context windows with `OLLAMA_MQ_MODEL_CTX` to match the
-> `max_ctx` values in your ollamaMQ `appconf.yaml`.
+| `OLLAMA_MQ_CONTEXT_WINDOW` | `262000` (fallback when `/v1/models` omits context length) |
+| `OLLAMA_MQ_MODEL_CTX` | — (per-model context window overrides, e.g. `"qwendoc3=262144"`) |
+| `OLLAMA_MQ_MODEL_MAXTOK` | — (per-model max output token overrides) |
+| `OLLAMA_MQ_VISION_MODELS` / `OLLAMA_MQ_TEXT_ONLY_MODELS` | — (substring force-overrides for vision) |
+| `OLLAMA_MQ_REASONING_MODELS` / `OLLAMA_MQ_NON_REASONING_MODELS` | — (substring force-overrides for reasoning) |
+| `OLLAMA_MQ_EFFORT_MODELS` | — (substring force-override for graded `reasoning_effort`) |
 
 ### chd-gateway
 
 No configuration needed if the gateway runs at the default address. On startup
-(and on every catalog refresh) the extension fetches the model list from
-`GET {baseUrl}/models` and registers it under the `chd-gateway` provider. Run
-`/login chd-gateway` and pick "Sign in with an account" to store the gateway
-base URL and API key; stored credentials take precedence over the env vars
-below.
+(and on every catalog refresh) the extension fetches `GET {baseUrl}/models`
+and registers the live catalog under `chd-gateway`. Run `/login chd-gateway`
+and pick "Sign in with an account" to store the gateway base URL and API key.
 
-Live per-model capability metadata from `GET /v1/models` is honored first when
-the backend provides it (`reasoning`, `reasoning_efforts`, `vision_enabled`,
-`architecture.input_modalities`, `max_model_len`, `meta.n_ctx`,
-`recommended_sampling`, `owned_by`), falling back to known-family rules (including
-`nemochonk` / `breadchonk`, `qwen4`, and `glm-5.x`). Env overrides always take
-precedence.
+All capabilities are read dynamically from the gateway's normalized
+`capabilities` object (`context_window`, `max_output_tokens`, `reasoning`,
+`reasoning_efforts`, `thinking_format`, `vision`, `tools`,
+`recommended_sampling`) — with raw OpenAI/engine dialect fallback
+(`max_model_len`, `meta.n_ctx`, `vision_enabled`,
+`architecture.input_modalities`) when pointing directly at an engine. There
+are **no hardcoded model-name or regex tables** in `chd-gateway.ts`; for
+upstream servers that omit a capability (such as Basalt's `reasoning_efforts`),
+set a persistent override once in `chd-gateway` via `PUT /admin/api/models/{id}`
+with `{"capabilities": {...}}` or use the env overrides below.
 
-Env vars (optional):
+Env vars (optional escape hatches):
 
 | Var | Default |
 | --- | ------- |
@@ -142,7 +141,7 @@ Env vars (optional):
 | `CHD_GATEWAY_API_KEY` | — (bearer key, minted in the gateway web console) |
 | `CHD_GATEWAY_NON_REASONING_MODELS` | — (ids forced to reasoning OFF; checked first) |
 | `CHD_GATEWAY_REASONING_MODELS` | — (ids forced to reasoning ON) |
-| `CHD_GATEWAY_EFFORT_MODELS` | — (ids forced to graded `reasoning_effort`; otherwise live `reasoning_efforts` or glm-5.x, qwen4, and nemochonk/breadchonk ids get graded effort) |
+| `CHD_GATEWAY_EFFORT_MODELS` | — (ids forced to graded `reasoning_effort`) |
 | `CHD_GATEWAY_NON_VISION_MODELS` | — (ids forced to vision OFF; checked first) |
 | `CHD_GATEWAY_VISION_MODELS` | — (ids forced to vision ON) |
 
