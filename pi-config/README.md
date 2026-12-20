@@ -51,19 +51,29 @@ Active extensions are versioned elsewhere in the repo and symlinked into
 
 ## New-machine bootstrap
 
+From the repo root, run the full one-command installer — it installs npm
+dependencies, builds all workspace packages (plus the optional Rust `pi-env`
+daemon if `cargo` is installed), links `~/.local/bin/pi`, symlinks all config,
+prompts, themes, skills, and extensions into `~/.pi/agent/`, and installs the
+npm packages declared in `settings.json`:
+
 ```bash
-git clone git@github.com:Chleba/pi.git
-cd pi
-./pi-config/install.sh
+git clone git@github.com:Chleba/pi.git pi-chleba
+cd pi-chleba
+./install.sh
 ```
 
-Then restore `~/.pi/agent/auth.json` manually — copy it from an existing
-machine, or run `pi` and complete the auth login. `install.sh` never reads,
-copies, or prints `auth.json`; it only warns when the file is missing.
+To link only `~/.pi/agent` config/extensions without rebuilding `pi`, you can
+still invoke `./pi-config/install.sh` directly.
 
-`install.sh` is idempotent (safe to re-run any time). Files it overwrites are
-backed up to `~/.pi/backups/<timestamp>/`, preserving paths relative to the
-agent dir. Set `PI_CODING_AGENT_DIR` to target a different agent dir.
+Then restore `~/.pi/agent/auth.json` manually — copy it from an existing
+machine, or run `pi` and complete `/login chd-gateway`. `install.sh` never
+reads, copies, or prints `auth.json`; it only warns when the file is missing.
+
+Both scripts are idempotent (safe to re-run any time after `git pull`). Files
+overwritten under `~/.pi/agent` are backed up to `~/.pi/backups/<timestamp>/`,
+preserving paths relative to the agent dir. Set `PI_CODING_AGENT_DIR` or
+`PI_BIN_DIR` to target custom paths.
 
 ## Notes
 
