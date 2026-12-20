@@ -3,8 +3,8 @@
 This directory is the user's pi agent configuration, versioned in the
 pi-chleba fork so it travels with the code. The live agent config at
 `~/.pi/agent` is a set of symlinks into this directory (and into the repo's
-extension directories); [`./install.sh`](./install.sh) creates and maintains
-those links.
+extension directories); the root [`../install.sh`](../install.sh) creates and
+maintains those links.
 
 ## What is versioned here
 
@@ -63,14 +63,18 @@ cd pi-chleba
 ./install.sh
 ```
 
-To link only `~/.pi/agent` config/extensions without rebuilding `pi`, you can
-still invoke `./pi-config/install.sh` directly.
+To link only `~/.pi/agent` config/extensions without rebuilding `pi`, run:
+
+```bash
+./install.sh --config-only
+```
 
 Then restore `~/.pi/agent/auth.json` manually — copy it from an existing
-machine, or run `pi` and complete `/login chd-gateway`. `install.sh` never
-reads, copies, or prints `auth.json`; it only warns when the file is missing.
+machine (or pass `PI_CONFIG_TARBALL=/path/to/pi-config.tar.gz`), or run `pi`
+and complete `/login chd-gateway`. `install.sh` never reads, copies, or prints
+`auth.json`; it only warns when the file is missing.
 
-Both scripts are idempotent (safe to re-run any time after `git pull`). Files
+`install.sh` is idempotent (safe to re-run any time after `git pull`). Files
 overwritten under `~/.pi/agent` are backed up to `~/.pi/backups/<timestamp>/`,
 preserving paths relative to the agent dir. Set `PI_CODING_AGENT_DIR` or
 `PI_BIN_DIR` to target custom paths.

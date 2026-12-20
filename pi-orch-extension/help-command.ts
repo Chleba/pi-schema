@@ -111,7 +111,7 @@ export function buildHelpLines(topic: HelpTopic, snap: HelpContextSnapshot): Hel
 			{ kind: "entry", command: "workerIsolation: worktree", detail: "Run parallel workers in isolated .pi/orch/worktrees/<session>/<agent> branches with serialized auto-merge" },
 			{ kind: "entry", command: "/settings  &  /hotkeys", detail: "Change themes (chleba-dark, chleba-light, omarchy-system), settings, and view all keyboard shortcuts" },
 			{ kind: "entry", command: "/reload  &  /compact", detail: "Hot-reload extensions/prompts/themes/profiles; compact context (preserving Schema + world-model)" },
-			{ kind: "note", text: "Versioned config (symlinked via pi-config/install.sh):" },
+			{ kind: "note", text: "Versioned config (symlinked via ./install.sh):" },
 			{ kind: "note", text: "  ~/.pi/agent/settings.json        ~/.pi/agent/model-profiles.json" },
 			{ kind: "note", text: "  ~/.pi/agent/prompts/<set>/*.md   ~/.pi/agent/orch/config.json" },
 			{ kind: "note", text: "  ~/.pi/agent/themes/chleba-{dark,light}.json   docs/harness-overhaul-plan.md" },

@@ -45,8 +45,8 @@ compile step.
 > install dependencies, build `pi` (and the optional Rust `pi-env` daemon),
 > link `~/.local/bin/pi`, symlink all config, prompts, themes, skills, and
 > active extensions into `~/.pi/agent/`, and install the npm packages from
-> `settings.json`. Run `./pi-config/install.sh` alone if you only want to
-> refresh the `~/.pi/agent` symlinks.
+> `settings.json`. Pass `./install.sh --config-only` to refresh only the
+> `~/.pi/agent` symlinks and npm extension packages.
 
 Install via symlink so `~/.pi/agent/extensions/` always points at the
 versioned files in this repo — edits here are picked up by pi immediately
@@ -64,7 +64,7 @@ ln -sf "$(pwd)/pi-orch-extension" ~/.pi/agent/extensions/orch
 ```
 
 Note: lmstudio is disabled — it lives in `pi-config/extensions-disabled/`
-(wired by `pi-config/install.sh`) and should not be symlinked into
+(wired by `./install.sh`) and should not be symlinked into
 `extensions/` while ollamamq is active.
 
 Run from the repo root (`/home/chleba/Documents/pi-chleba`). To re-install
