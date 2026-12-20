@@ -30,7 +30,10 @@
       "match": [
         "nemochonk-nano-95b",
         "nemochonk-nano*",
-        "*/nemochonk-nano*"
+        "*/nemochonk-nano*",
+        "breadchonk-nano-95b",
+        "breadchonk-nano*",
+        "*/breadchonk-nano*"
       ],
       "promptSet": "nemochonk-nano",
       "samplingParams": {

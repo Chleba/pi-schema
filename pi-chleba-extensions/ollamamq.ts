@@ -63,7 +63,7 @@ interface AdminBackend {
 }
 
 const VISION_MODEL_PATTERN =
-	/(^|[-/._])vl([-/._]|$)|vlm|internvl|llava|vision|multimodal|omni|pixtral|gemma-?3|minicpm-v|moondream|smolvlm|idefics|cogvlm|glm-4v|glm[-_.]?5\.3|qwen[-_.]?[34]|step1v|step3-vision|llama-?3\.2-(11b|90b)|mistral-small-?3\.2|phi-?4-multimodal|ovis/i;
+	/(^|[-/._])vl([-/._]|$)|vlm|internvl|llava|vision|multimodal|omni|pixtral|gemma-?3|minicpm-v|moondream|smolvlm|idefics|cogvlm|glm-4v|glm[-_.]?5\.3|qwen[-_.]?[34]|nemochonk|breadchonk|step1v|step3-vision|llama-?3\.2-(11b|90b)|mistral-small-?3\.2|phi-?4-multimodal|ovis/i;
 
 function splitList(value: string | undefined): string[] {
 	return (value ?? "")
@@ -89,7 +89,7 @@ function hasVision(id: string): boolean {
 //   qwen[-.]3 / 3.5 / 3.8 / 4 | deepseek(-...)-r1 | think(er) incl. rwkv-thinker | gemma-4
 //   gpt-oss | minimax-m2 | kimi(-k2) | glm-4.5 / glm-4.6 / glm-5.x | hermes | nova | command-a | internlm
 const REASONING_MODEL_PATTERN =
-	/qwen[-_.]?[34]|deepseek[-\w.]*r1|think|gemma-?4|gpt-oss|minimax[-_.]?m2|kimi|glm[-_.]?4[-_.]?[56]|glm[-_.]?5|hermes|nova|command-a|internlm/i;
+	/qwen[-_.]?[34]|deepseek[-\w.]*r1|think|gemma-?4|gpt-oss|minimax[-_.]?m2|kimi|glm[-_.]?4[-_.]?[56]|glm[-_.]?5|nemochonk|breadchonk|hermes|nova|command-a|internlm/i;
 
 function supportsReasoning(id: string): boolean {
 	const lower = id.toLowerCase();
@@ -107,11 +107,11 @@ function supportsReasoning(id: string): boolean {
 // think with growing depth, and thinking streams back as `reasoning` deltas (which pi's
 // openai-completions parser consumes). Qwen4 backends take none/low/high/xhigh. Opt other
 // ids in with OLLAMA_MQ_EFFORT_MODELS.
-const EFFORT_MODEL_PATTERN = /glm[-_.]?5|qwen[-_.]?4/i;
+const EFFORT_MODEL_PATTERN = /glm[-_.]?5|qwen[-_.]?4|nemochonk|breadchonk/i;
 
 // Per-family effort maps for graded-effort backends. glm-5.x accepts none/low/medium/high/max;
-// Qwen4 accepts none/low/high/xhigh — no medium, minimal or max. null hides a level the
-// backend cannot express.
+// nemochonk/breadchonk accept none/low/high/max (no medium); Qwen4 accepts none/low/high/xhigh.
+// null hides a level the backend cannot express.
 function effortLevelMap(id: string) {
 	if (/qwen[-_.]?4/i.test(id)) {
 		return {
@@ -122,6 +122,17 @@ function effortLevelMap(id: string) {
 			high: "high",
 			xhigh: "xhigh",
 			max: null,
+		} as const;
+	}
+	if (/nemochonk|breadchonk/i.test(id)) {
+		return {
+			off: "none",
+			minimal: null,
+			low: "low",
+			medium: null,
+			high: "high",
+			xhigh: null,
+			max: "max",
 		} as const;
 	}
 	return {
@@ -222,6 +233,9 @@ async function fetchV1ModelIds(signal?: AbortSignal): Promise<string[]> {
 function buildModels(ids: string[]) {
 	return ids.map((id) => {
 		const reasoning = supportsReasoning(id);
+		const defaultSamplingParams = /nemochonk|breadchonk/i.test(id)
+			? { temperature: 1.0, top_p: 1.0, min_p: 0.005 }
+			: undefined;
 		const model = {
 			id,
 			name: id,
@@ -230,6 +244,7 @@ function buildModels(ids: string[]) {
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 			contextWindow: MODEL_CTX.get(id.toLowerCase()) ?? DEFAULT_CONTEXT_WINDOW,
 			maxTokens: MODEL_MAXTOK.get(id.toLowerCase()) ?? MAX_TOKENS,
+			...(defaultSamplingParams ? { samplingParams: defaultSamplingParams } : {}),
 		};
 		if (!reasoning) return model;
 		if (supportsGradedEffort(id)) {

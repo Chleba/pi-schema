@@ -72,6 +72,11 @@ describe("Orch v2 — Model Profiles, Prompt Sets, Rewriter, AgentBus & World Mo
 			samplingParams: { temperature: 1.0, top_p: 1.0, min_p: 0.005 },
 		});
 		expect(projected.samplingParams).toEqual({ temperature: 1.0, top_p: 1.0, min_p: 0.005 });
+
+		// breadchonk-nano-95b alias resolves to the nemochonk-nano profile
+		const breadchonkProfile = resolveModelProfile({ ...model, id: "breadchonk-nano-95b", name: "breadchonk-nano-95b" });
+		expect(breadchonkProfile.promptSet).toBe("nemochonk-nano");
+		expect(breadchonkProfile.samplingParams?.min_p).toBe(0.005);
 	});
 
 	it("clamps unsupported thinking effort levels per model thinkingLevelMap", () => {

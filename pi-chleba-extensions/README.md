@@ -125,9 +125,14 @@ No configuration needed if the gateway runs at the default address. On startup
 `GET {baseUrl}/models` and registers it under the `chd-gateway` provider. Run
 `/login chd-gateway` and pick "Sign in with an account" to store the gateway
 base URL and API key; stored credentials take precedence over the env vars
-below. Reasoning support is detected from the model id (same
-known-thinking-families rules as ollamamq) and can be overridden per id with
-the classification env vars.
+below.
+
+Live per-model capability metadata from `GET /v1/models` is honored first when
+the backend provides it (`reasoning`, `reasoning_efforts`, `vision_enabled`,
+`architecture.input_modalities`, `max_model_len`, `meta.n_ctx`,
+`recommended_sampling`, `owned_by`), falling back to known-family rules (including
+`nemochonk` / `breadchonk`, `qwen4`, and `glm-5.x`). Env overrides always take
+precedence.
 
 Env vars (optional):
 
@@ -137,7 +142,9 @@ Env vars (optional):
 | `CHD_GATEWAY_API_KEY` | — (bearer key, minted in the gateway web console) |
 | `CHD_GATEWAY_NON_REASONING_MODELS` | — (ids forced to reasoning OFF; checked first) |
 | `CHD_GATEWAY_REASONING_MODELS` | — (ids forced to reasoning ON) |
-| `CHD_GATEWAY_EFFORT_MODELS` | — (ids forced to graded `reasoning_effort`; otherwise glm-5.x, qwen4, and nemochonk-nano-95b ids get graded effort) |
+| `CHD_GATEWAY_EFFORT_MODELS` | — (ids forced to graded `reasoning_effort`; otherwise live `reasoning_efforts` or glm-5.x, qwen4, and nemochonk/breadchonk ids get graded effort) |
+| `CHD_GATEWAY_NON_VISION_MODELS` | — (ids forced to vision OFF; checked first) |
+| `CHD_GATEWAY_VISION_MODELS` | — (ids forced to vision ON) |
 
 ### lmstudio
 
