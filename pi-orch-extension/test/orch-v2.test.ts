@@ -16,7 +16,8 @@ import {
 } from "../../pi-chleba-extensions/lib/model-profile-loader.ts";
 import { AgentBus, type AgentMail, formatMailDigestForMain } from "../agent-bus.ts";
 import { buildHelpLines, formatPlainHelp, HELP_TOPICS } from "../help-command.ts";
-import { applySubagentPanelEvent, renderCompactDashboardLines, type LiveRunState } from "../live-panels.ts";
+import { applySubagentPanelEvent, renderCompactDashboardLines, subscribeSubagentPanelEvents, type LiveRunState, type SubagentPanelEvent } from "../live-panels.ts";
+import { resolveConfiguredModel, spawnOrchSubagent } from "../role-runner.ts";
 import {
 	formatProjectConventionsSection,
 	loadProjectProfile,
@@ -420,5 +421,52 @@ describe("Orch v2 — Model Profiles, Prompt Sets, Rewriter, AgentBus & World Mo
 		expect(basaltModel.contextWindow).toBe(262_144);
 		expect(basaltModel.input).toEqual(["text", "image"]);
 		expect(basaltModel.reasoning).toBe(false);
+	});
+
+	it("inherits active parentModel for roles and never leaks a ghost panel entry when spawn fails early", async () => {
+		const activeModel = { ...makeNemochonkModel(), id: "breadchonk-nano-95b", name: "breadchonk-nano-95b" };
+		const emptyRegistry = {
+			find: () => undefined,
+			hasConfiguredAuth: () => false,
+			getAvailable: () => [],
+		} as unknown as Parameters<typeof resolveConfiguredModel>[0];
+
+		// Both "inherit" and stale model ids fall back cleanly to the active parentModel
+		expect(resolveConfiguredModel(emptyRegistry, "inherit", "inherit", "smart_friend", activeModel).id).toBe(
+			"breadchonk-nano-95b",
+		);
+		expect(
+			resolveConfiguredModel(emptyRegistry, "chd-gateway", "nemochonk-nano-95b", "smart_friend", activeModel).id,
+		).toBe("breadchonk-nano-95b");
+
+		// When model resolution fails with no parentModel, zero run_start events leak to the live dashboard
+		const events: SubagentPanelEvent[] = [];
+		const unsub = subscribeSubagentPanelEvents((ev) => events.push(ev));
+		try {
+			await expect(
+				spawnOrchSubagent({
+					role: "smart_friend",
+					label: "smart-friend",
+					prompt: "check",
+					cwd: process.cwd(),
+					modelRegistry: emptyRegistry,
+					configState: {
+						merged: {
+							roles: {
+								orchestrator: { provider: "inherit", model: "inherit" },
+								worker: { provider: "inherit", model: "inherit" },
+								validator: { provider: "inherit", model: "inherit" },
+								smart_friend: { provider: "chd-gateway", model: "nemochonk-nano-95b" },
+								research: { provider: "inherit", model: "inherit" },
+								plan_codebase: { provider: "inherit", model: "inherit" },
+							},
+						},
+					} as unknown as Parameters<typeof spawnOrchSubagent>[0]["configState"],
+				}),
+			).rejects.toThrow(/model not found/);
+			expect(events).toHaveLength(0);
+		} finally {
+			unsub();
+		}
 	});
 });

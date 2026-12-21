@@ -109,7 +109,9 @@ export type OrchSubagentRequest = {
 	toolNames?: string[];
 	bashCommandGuard?: (command: string) => boolean;
 	bashGuardReason?: string;
-	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
+	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+	/** Active parent session model, inherited when a role is configured as "inherit" or when its configured model is unavailable. */
+	parentModel?: Model<Api>;
 	/** When true, bypass the per-role session cache and create a fresh session. Required for parallel dispatch. */
 	forceFresh?: boolean;
 	/** Optional human-readable label for CMUX visibility panes and logs. */
@@ -374,10 +376,37 @@ async function runPrimaryPromptWithStallDetection(
 export async function spawnOrchSubagent(request: OrchSubagentRequest): Promise<OrchSubagentResult> {
 	const startedAt = Date.now();
 	const panelRunId = request.runId ?? nextOrchSubagentRunId();
-	emitSubagentPanelEvent({ type: "run_start", id: panelRunId, role: request.role, label: request.label ?? request.role, at: startedAt });
+	// Resolve model BEFORE emitting run_start so a configuration/auth error never
+	// strands a ghost "starting…" entry in the live Agents dashboard.
 	const modelConfig = request.configState.merged.roles[request.role];
-	const model = resolveConfiguredModel(request.modelRegistry, modelConfig.provider, modelConfig.model, request.role);
-	const { session, isCached, boundExtensions, cacheKey } = await getOrCreateOrchSubagentSession(request, model);
+	const model = resolveConfiguredModel(
+		request.modelRegistry,
+		modelConfig.provider,
+		modelConfig.model,
+		request.role,
+		request.parentModel,
+	);
+	emitSubagentPanelEvent({
+		type: "run_start",
+		id: panelRunId,
+		role: request.role,
+		label: request.label ?? request.role,
+		at: startedAt,
+	});
+	let session: OrchSubagentSession;
+	let isCached: boolean;
+	let boundExtensions: boolean;
+	let cacheKey: string | undefined;
+	try {
+		const acquired = await getOrCreateOrchSubagentSession(request, model);
+		session = acquired.session;
+		isCached = acquired.isCached;
+		boundExtensions = acquired.boundExtensions;
+		cacheKey = acquired.cacheKey;
+	} catch (error) {
+		emitSubagentPanelEvent({ type: "run_status", id: panelRunId, status: "failed", at: Date.now() });
+		throw error;
+	}
 	const timeouts = getOrchSubagentTimeoutsForRole(request.configState.merged, request.role);
 	const activityTracker = createSubagentActivityTracker(timeouts.loopThreshold);
 
@@ -887,25 +916,39 @@ async function evictCachedOrchSubagentSession(cacheKey: string, session: OrchSub
 	session.dispose();
 }
 
-function resolveConfiguredModel(
+/**
+ * Resolve the model for an Orch role (matching AgentSupervisor.resolveModelForSpec):
+ * 1. Explicit configured provider/model (if found and authenticated).
+ * 2. Active parent session model (`parentModel`) when configured as "inherit" or when
+ *    a stale configured model is unavailable on the current gateway/machine.
+ * 3. First available authenticated model in the registry.
+ */
+export function resolveConfiguredModel(
 	modelRegistry: ModelRegistry,
 	provider: string,
 	modelId: string,
 	role: OrchRoleName,
+	parentModel?: Model<Api>,
 ): Model<Api> {
-	if (provider === "inherit" || modelId === "inherit") {
-		const available = modelRegistry.getAvailable();
-		if (available.length > 0) return available[0];
-		throw new Error(`No available authenticated model for Orch ${role} (configured as inherit).`);
-	}
-	const model = modelRegistry.find(provider, modelId);
-	if (!model) {
-		throw new Error(`Orch ${role} model not found: ${provider}/${modelId}`);
-	}
-	if (!modelRegistry.hasConfiguredAuth(model)) {
+	if (provider !== "inherit" && modelId !== "inherit") {
+		const model = modelRegistry.find(provider, modelId);
+		if (model && modelRegistry.hasConfiguredAuth(model)) {
+			return model;
+		}
+		if (parentModel) {
+			return parentModel;
+		}
+		if (!model) {
+			throw new Error(`Orch ${role} model not found: ${provider}/${modelId}`);
+		}
 		throw new Error(`No configured auth for Orch ${role} model: ${provider}/${modelId}`);
 	}
-	return model;
+	if (parentModel) {
+		return parentModel;
+	}
+	const available = modelRegistry.getAvailable();
+	if (available.length > 0) return available[0];
+	throw new Error(`No available authenticated model for Orch ${role} (configured as inherit).`);
 }
 
 function getRoleTools(role: OrchRoleName): string[] {

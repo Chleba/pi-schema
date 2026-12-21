@@ -1,3 +1,4 @@
+import type { Api, Model } from "@earendil-works/pi-ai";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -107,6 +108,7 @@ export type ParallelDispatchOptions = {
 	cwd: string;
 	configState: OrchLoadedConfig;
 	modelRegistry: ModelRegistry;
+	parentModel?: Model<Api>;
 	signal?: AbortSignal;
 	/** Test seam: replaces the real per-task runner when provided. */
 	executeTask?: (task: ParallelDispatchTask, index: number, total: number) => Promise<ParallelTaskOutcome>;
@@ -248,6 +250,7 @@ async function runParallelOrchTask(
 			cwd: options.cwd,
 			configState: options.configState,
 			modelRegistry: options.modelRegistry,
+			parentModel: options.parentModel,
 			forceFresh: true,
 			signal: options.signal,
 			...delegationOptions,
@@ -349,6 +352,7 @@ export function registerInteractiveOrch(pi: ExtensionAPI, state: OrchRuntimeStat
 					cwd: ctx.cwd,
 					configState: state.configState,
 					modelRegistry: ctx.modelRegistry,
+					parentModel: ctx.model,
 					signal,
 					...delegationOptions,
 					onStreamEvent,
@@ -450,6 +454,7 @@ export function registerInteractiveOrch(pi: ExtensionAPI, state: OrchRuntimeStat
 				cwd: ctx.cwd,
 				configState: state.configState!,
 				modelRegistry: ctx.modelRegistry,
+				parentModel: ctx.model,
 				signal,
 			});
 
@@ -487,6 +492,7 @@ export function registerInteractiveOrch(pi: ExtensionAPI, state: OrchRuntimeStat
 				cwd: ctx.cwd,
 				configState: state.configState!,
 				modelRegistry: ctx.modelRegistry,
+				parentModel: ctx.model,
 				signal,
 			});
 
@@ -545,6 +551,7 @@ export function registerInteractiveOrch(pi: ExtensionAPI, state: OrchRuntimeStat
 					cwd: ctx.cwd,
 					configState: state.configState,
 					modelRegistry: ctx.modelRegistry,
+					parentModel: ctx.model,
 					thinkingLevel: "xhigh",
 					signal,
 				});

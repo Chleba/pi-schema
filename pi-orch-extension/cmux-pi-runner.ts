@@ -132,13 +132,12 @@ export async function runVisiblePiSubagentInCmux(
 	}
 
 	const panelRunId = request.runId ?? nextOrchSubagentRunId();
-	emitSubagentPanelEvent({ type: "run_start", id: panelRunId, role: request.role, label: request.label, at: Date.now() });
-	request.onStreamEvent?.({ role: request.role, type: "status", status: "starting" });
-	await writeFile(statusFile, JSON.stringify({ status: "running", role: request.role, label: request.label, surfaceRef, startedAt }, null, 2), "utf8");
-	await sendToSurface(workspaceRef, surfaceRef, buildPiCommand(request, promptFile, exitCodeFile));
-
 	const timeoutMs = getOrchSubagentTimeoutsForRole(request.configState.merged, request.role).promptMs + RESULT_GRACE_MS;
+	emitSubagentPanelEvent({ type: "run_start", id: panelRunId, role: request.role, label: request.label, at: Date.now() });
 	try {
+		request.onStreamEvent?.({ role: request.role, type: "status", status: "starting" });
+		await writeFile(statusFile, JSON.stringify({ status: "running", role: request.role, label: request.label, surfaceRef, startedAt }, null, 2), "utf8");
+		await sendToSurface(workspaceRef, surfaceRef, buildPiCommand(request, promptFile, exitCodeFile));
 		const output = await waitForResultFile(resultFile, timeoutMs, request.signal, async () => {
 			await sendKeyToSurface(workspaceRef, surfaceRef, "ctrl-c");
 		});
