@@ -163,10 +163,11 @@ function formatTodoWidget(theme: ExtensionContext["ui"]["theme"], todos: OrchTod
 
 	for (const todo of todos) {
 		const bullet = formatTodoBullet(theme, todo.status);
+		const cleanContent = todo.content.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
 		const contentColor = todo.status === "completed" ? "dim" : todo.status === "in_progress" ? "accent" : "muted";
 		const contentText = todo.status === "in_progress"
-			? theme.fg("accent", todo.content)
-			: theme.fg(contentColor, todo.content);
+			? theme.fg("accent", cleanContent)
+			: theme.fg(contentColor, cleanContent);
 		lines.push(formatTodoLine(theme, width, GLYPHS.boxVert, `   ${bullet} ${contentText}`));
 	}
 

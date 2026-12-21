@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -16,7 +17,7 @@ import {
 } from "../../pi-chleba-extensions/lib/model-profile-loader.ts";
 import { AgentBus, type AgentMail, formatMailDigestForMain } from "../agent-bus.ts";
 import { buildHelpLines, formatPlainHelp, HELP_TOPICS } from "../help-command.ts";
-import { applySubagentPanelEvent, renderCompactDashboardLines, subscribeSubagentPanelEvents, type LiveRunState, type SubagentPanelEvent } from "../live-panels.ts";
+import { applySubagentPanelEvent, renderCompactDashboardLines, renderLivePanelLines, subscribeSubagentPanelEvents, type LiveRunState, type SubagentPanelEvent } from "../live-panels.ts";
 import { resolveConfiguredModel, spawnOrchSubagent } from "../role-runner.ts";
 import {
 	formatProjectConventionsSection,
@@ -342,6 +343,38 @@ describe("Orch v2 — Model Profiles, Prompt Sets, Rewriter, AgentBus & World Mo
 		expect(lines[1]).toContain("thinking…");
 		expect(lines[2]).toContain("? w2");
 		expect(lines[3]).toContain("done (1 tools · grep auth)");
+	});
+
+	it("sanitizes multi-line bash tool args so live dashboard borders never wrap or corrupt", () => {
+		const runs = new Map<string, LiveRunState>();
+		const t0 = 1_700_000_000_000;
+		applySubagentPanelEvent(runs, {
+			type: "run_start",
+			id: "w1",
+			role: "worker",
+			label: "worker-frontend\n[breadchonk]",
+			at: t0,
+		});
+		applySubagentPanelEvent(runs, {
+			type: "tool",
+			id: "w1",
+			line: "bash ls /home/chleba/Documents/rust/chd-web-main/src/html/breadgin\ncp /home/a /home/b",
+			at: t0 + 1000,
+		});
+		applySubagentPanelEvent(runs, { type: "thinking", id: "w1", at: t0 + 2000 });
+
+		const compact = renderCompactDashboardLines([...runs.values()], 90, { verified: 6, failed: 0 }, t0 + 3000);
+		expect(compact).toHaveLength(3);
+		for (const line of compact) {
+			expect(line).not.toMatch(/[\r\n]/);
+			expect(visibleWidth(line)).toBe(90);
+		}
+
+		const boxed = renderLivePanelLines([...runs.values()], 90, 4, t0 + 3000);
+		for (const line of boxed) {
+			expect(line).not.toMatch(/[\r\n]/);
+			expect(visibleWidth(line)).toBe(90);
+		}
 	});
 
 	it("builds structured and plain /help output for all topics", () => {

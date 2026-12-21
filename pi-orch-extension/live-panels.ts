@@ -83,6 +83,16 @@ const TEXT_TAIL_CHARS = 200;
 const TEXT_TAIL_BUFFER_MAX = 4000;
 const MAX_TOOL_LINES = 50;
 
+/** Collapse newlines, tabs, and non-ANSI control chars so a panel row can never break across terminal lines. */
+export function sanitizePanelSingleLine(text: string): string {
+	return text
+		.replace(/[\r\n\t]+/g, " ")
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: strip stray terminal control chars while preserving printable text
+		.replace(/[\x00-\x1a\x1c-\x1f\x7f]/g, "")
+		.replace(/\s{2,}/g, " ")
+		.trim();
+}
+
 /**
  * Applies a panel event to the run map (insertion order = start order).
  * A run_start for an already-known id re-opens a stalled run (stall nudge resume).
@@ -90,9 +100,11 @@ const MAX_TOOL_LINES = 50;
 export function applySubagentPanelEvent(runs: Map<string, LiveRunState>, event: SubagentPanelEvent): void {
 	switch (event.type) {
 		case "run_start": {
+			const cleanLabel = sanitizePanelSingleLine(event.label) || event.role;
 			const existing = runs.get(event.id);
 			if (existing) {
 				existing.status = "running";
+				existing.label = cleanLabel;
 				existing.finishedAt = undefined;
 				existing.lastActivityAt = event.at;
 				existing.textTail = "";
@@ -101,7 +113,7 @@ export function applySubagentPanelEvent(runs: Map<string, LiveRunState>, event: 
 			runs.set(event.id, {
 				id: event.id,
 				role: event.role,
-				label: event.label,
+				label: cleanLabel,
 				status: "running",
 				startedAt: event.at,
 				lastActivityAt: event.at,
@@ -141,9 +153,12 @@ export function applySubagentPanelEvent(runs: Map<string, LiveRunState>, event: 
 				return;
 			}
 			run.isThinking = false;
-			run.toolLines.push(event.line);
-			if (run.toolLines.length > MAX_TOOL_LINES) {
-				run.toolLines.splice(0, run.toolLines.length - MAX_TOOL_LINES);
+			const cleanLine = sanitizePanelSingleLine(event.line);
+			if (cleanLine) {
+				run.toolLines.push(cleanLine);
+				if (run.toolLines.length > MAX_TOOL_LINES) {
+					run.toolLines.splice(0, run.toolLines.length - MAX_TOOL_LINES);
+				}
 			}
 			run.lastActivityAt = event.at;
 			// A tool call ends the current text stream.
@@ -227,10 +242,11 @@ export function renderCompactDashboardLines(
 	const rows = visible.map((run) => {
 		const { glyph, color } = formatCompactStatusIcon(run.status, spinnerIdx);
 		const elapsed = formatPanelElapsed(run, now).padStart(4, " ");
-		const latestActivity = resolveCompactActivityText(run);
+		const cleanLabel = sanitizePanelSingleLine(run.label) || run.role;
+		const latestActivity = sanitizePanelSingleLine(resolveCompactActivityText(run));
 		const iconStyled = fg(color, glyph);
 		const labelColor = run.status === "running" ? "text" : run.status === "waiting_reply" ? "warning" : "muted";
-		const rowContent = `${iconStyled} ${fg(labelColor, run.label)} ${fg("dim", elapsed)}  ${fg("muted", latestActivity)}`;
+		const rowContent = `${iconStyled} ${fg(labelColor, cleanLabel)} ${fg("dim", elapsed)}  ${fg("muted", latestActivity)}`;
 		return renderStyledBodyLine(rowContent, width, theme);
 	});
 
@@ -284,10 +300,11 @@ function formatCompactStatusIcon(
 
 function renderStyledBodyLine(content: string, width: number, theme?: LivePanelTheme): string {
 	const inner = Math.max(0, width - 4);
-	const truncated = truncateToWidth(content, inner, "…");
+	const singleLine = content.replace(/[\r\n\t]+/g, " ");
+	const truncated = truncateToWidth(singleLine, inner, "…");
 	const padding = " ".repeat(Math.max(0, inner - visibleWidth(truncated)));
 	const border = theme ? theme.fg("border", GLYPHS.boxVert) : GLYPHS.boxVert;
-	return `${border}  ${truncated}${padding}${border}`;
+	return `${border} ${truncated}${padding} ${border}`;
 }
 
 function isRunVisible(run: LiveRunState, now: number): boolean {
@@ -355,6 +372,7 @@ function formatTextTailLine(textTail: string): string | undefined {
 
 function buildPanelTitle(run: LiveRunState, maxWidth: number, now: number): string {
 	const elapsed = formatPanelElapsed(run, now);
+	const cleanLabel = sanitizePanelSingleLine(run.label) || run.role;
 	// Title: "<role>: <label> · <status> · <elapsed>". The label is the only flexible part.
 	// The final clamp guarantees the visible width never exceeds maxWidth, so the top
 	// border line (which pads from the title's length) can never overflow the box.
@@ -362,7 +380,7 @@ function buildPanelTitle(run: LiveRunState, maxWidth: number, now: number): stri
 	if (labelMax <= 0) {
 		return truncateToWidth(`${run.role} · ${run.status} · ${elapsed}`, maxWidth, "…");
 	}
-	let label = run.label;
+	let label = cleanLabel;
 	if (label.length > labelMax) {
 		// Display-width-aware so double-width (CJK) labels can't exceed the label budget.
 		label = truncateToWidth(label, labelMax, "…");
@@ -377,7 +395,8 @@ function formatPanelElapsed(run: LiveRunState, now: number): string {
 
 function renderBodyLine(content: string, width: number): string {
 	const inner = Math.max(0, width - 4);
-	const truncated = truncateToWidth(content, inner, "…");
+	const singleLine = sanitizePanelSingleLine(content);
+	const truncated = truncateToWidth(singleLine, inner, "…");
 	// Pad by display width: for double-width (CJK) chars, string length undercounts the
 	// rendered width, which would otherwise push the line past the box border.
 	const padding = " ".repeat(Math.max(0, inner - visibleWidth(truncated)));

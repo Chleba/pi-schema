@@ -305,7 +305,7 @@ export class AgentSupervisor {
 					emitSubagentPanelEvent({
 						type: "tool",
 						id: envelope.from,
-						line: `mail -> ${envelope.to}: ${envelope.body.slice(0, 60)}`,
+						line: `mail -> ${envelope.to}: ${envelope.body.replace(/\s+/g, " ").trim().slice(0, 60)}`,
 						at: envelope.timestamp,
 					});
 				}
@@ -831,7 +831,7 @@ export class AgentSupervisor {
 					emitSubagentPanelEvent({
 						type: "tool",
 						id: actor.id,
-						line: `?main: ${params.message.slice(0, 60)}`,
+						line: `?main: ${params.message.replace(/\s+/g, " ").trim().slice(0, 60)}`,
 						at: Date.now(),
 					});
 				}
@@ -1034,7 +1034,7 @@ export class AgentSupervisor {
 			emitSubagentPanelEvent({
 				type: "tool",
 				id: actor.id,
-				line: `verify: ${actor.contract.verifyCommand.slice(0, 60)}`,
+				line: `verify: ${actor.contract.verifyCommand.replace(/\s+/g, " ").trim().slice(0, 60)}`,
 				at: Date.now(),
 			});
 			const check = await runVerifyCommand(actor.contract.verifyCommand, actor.cwd, actor.abortController.signal);
@@ -1239,16 +1239,17 @@ export class AgentSupervisor {
 
 function formatCompactToolEvent(toolName: string, args: unknown): string {
 	const rec = typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {};
-	const target =
+	const rawTarget =
 		typeof rec.path === "string"
 			? rec.path
 			: typeof rec.command === "string"
-				? rec.command.slice(0, 50)
+				? rec.command
 				: typeof rec.pattern === "string"
 					? rec.pattern
 					: typeof rec.to === "string"
 						? `-> ${rec.to}`
 						: "";
+	const target = rawTarget.replace(/\s+/g, " ").trim().slice(0, 80);
 	return target ? `${toolName} ${target}` : toolName;
 }
 
