@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type Component, truncateToWidth, type TUI, visibleWidth } from "@earendil-works/pi-tui";
@@ -190,7 +191,7 @@ class OrchFooterComponent implements Component {
 		const totalContext = contextUsage?.contextWindow ?? this.ctx.model?.contextWindow;
 		const contextColor = getContextColor(contextUsage?.percent ?? null);
 
-		const parts = [this.theme.fg("text", modelName)];
+		const parts = [this.theme.fg("dim", basename(this.ctx.cwd)), this.theme.fg("dim", " · "), this.theme.fg("text", modelName)];
 		if (thinkingLevel) {
 			parts.push(this.theme.fg("dim", " · "));
 			parts.push(this.theme.fg(getThinkingLevelColor(thinkingLevel), thinkingLevel));
