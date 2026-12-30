@@ -1,7 +1,8 @@
 // Chord's JSON watchables: sources (documents and derives, with their watches and dependent derives) and constants.
 
-import { awaitWithContext, type Context } from "../context/index.ts";
+import { awaitWithContext, type Context, createContextKey } from "../context/index.ts";
 import { ChordError } from "../data/index.ts";
+import { keptError } from "../data/internal.ts";
 import type { Op } from "../delta/index.ts";
 import type { JsonValue } from "../json.ts";
 import { Watch, type Watchable, type WatchCall, type WatchEnd } from "../watch.ts";
@@ -51,15 +52,6 @@ export type WatchStart =
  * only where it is thrown (`Source.unreadable`).
  */
 export const NONE_START: WatchStart = { kind: "none" };
-
-/**
- * An error Chord hands to apps (a failure call, a report), its stack made text first: until then V8 keeps the frames'
- * receivers, which would keep the host behind the throw alive for as long as an app keeps the error.
- */
-export function handedOut<E>(error: E): E {
-	if (error instanceof Error) void error.stack;
-	return error;
-}
 
 /**
  * What reads a source and is marked by its changes: a derive, or a reference's member forwarding to derives (`Source.
@@ -197,6 +189,20 @@ export abstract class Source implements Watchable<JsonValue> {
 		}
 	}
 
+	/** A store may ask to re-read a failure before a watch can start. Never call it in subscribe or in a batch. */
+	notifyFirstFailure(notify: () => void, context: Context): void {
+		queueMicrotask(() => {
+			if (context.abortSignal?.aborted || this.ended) return;
+			const start = this.start();
+			if (start.kind !== "failed" || start.last !== undefined) return;
+			try {
+				notify();
+			} catch (error) {
+				this.batch.reportListener(error);
+			}
+		});
+	}
+
 	/** Feeds `subscriber` every frame from now on, inside each batch; the caller took the current value first. */
 	subscribe(subscriber: Subscriber): void {
 		this.#subscribers ??= new Set();
@@ -253,7 +259,8 @@ export abstract class Source implements Watchable<JsonValue> {
 	 * recover; they stay open, and its next value is `[["r", value]]`.
 	 */
 	protected failWatches(error: unknown, context: Context): void {
-		this.forward({ kind: "failed", error: handedOut(error) }, context);
+		// Told the source's kept failure (an inert copy): a watch's call may wait for a busy listener.
+		this.forward({ kind: "failed", error: keptError(error) }, context);
 	}
 
 	/**
@@ -323,7 +330,10 @@ export function valueless(source: Source): boolean {
 
 /** Whether a watch can open at `source` now: it has a value, or a failure with a last good value to open at. */
 export function startable(source: Source): boolean {
-	const start = source.start();
+	return hasValue(source.start());
+}
+
+function hasValue(start: WatchStart): boolean {
 	return start.kind === "value" || (start.kind === "failed" && start.last !== undefined);
 }
 
@@ -331,6 +341,9 @@ export function startable(source: Source): boolean {
 export function notReady(error: unknown): boolean {
 	return error instanceof ChordError && error.code === "not_ready";
 }
+
+/** A watch store's optional notification while waiting for a JSON source's first value. */
+export const FIRST_FAILURE = createContextKey<() => void>("chord.firstFailure");
 
 /**
  * `open()` once `source`, not `startable` now, has something to start a watch at (ERNDL-1797: a value, or a failure
@@ -354,9 +367,16 @@ export async function openWhenValued<W>(source: Source, open: () => W, context: 
 	const waiting: Subscriber = { advance: wake, end, endAfterDelivery: end, recheck: wake };
 	source.subscribe(waiting);
 	try {
+		let onFirstFailure = context.value(FIRST_FAILURE);
 		// Followed now, it may have one at once (a followed member over a document of this host). Each pass waits for the
 		// source's next frame, recheck or end: nothing polls.
-		while (!ended && !source.ended && !startable(source)) {
+		while (!ended && !source.ended) {
+			const start = source.start();
+			if (hasValue(start)) break;
+			if (start.kind === "failed" && onFirstFailure !== undefined) {
+				source.notifyFirstFailure(onFirstFailure, context);
+				onFirstFailure = undefined;
+			}
 			await awaitWithContext(frame.promise, context);
 			frame = Promise.withResolvers<void>();
 		}

@@ -134,6 +134,7 @@ export interface AgentOptions {
 	) => Promise<BeforeToolBatchResult | undefined>;
 	afterToolBatch?: (context: AfterToolBatchContext, signal?: AbortSignal) => Promise<AfterToolBatchResult | undefined>;
 	onModelRevision?: (context: ModelRevisionContext, signal?: AbortSignal) => Promise<string | undefined>;
+	missingToolError?: AgentLoopConfig["missingToolError"];
 	finishTurn?: FinishTurn;
 	prepareRequest?: PrepareRequest;
 	prepareNextTurn?: (
@@ -152,7 +153,8 @@ export interface AgentOptions {
 	toolExecution?: ToolExecutionMode;
 	/**
 	 * How requests identify the app to providers, merged field by field over `DEFAULT_AGENT_IDENTITY`
-	 * (`{ attribution: PI_ATTRIBUTION }`). Pass `{ attribution: null }` to send no attribution headers.
+	 * (`{ attribution: PI_ATTRIBUTION, client: "pi-agent-core" }`). Pass `{ attribution: null }` to send no attribution
+	 * headers.
 	 */
 	identity?: ClientIdentity;
 }
@@ -232,6 +234,8 @@ export class Agent {
 		signal?: AbortSignal,
 	) => Promise<AfterToolBatchResult | undefined>;
 	public onModelRevision?: (context: ModelRevisionContext, signal?: AbortSignal) => Promise<string | undefined>;
+	/** The error text of a call naming a tool the agent does not have (`AgentLoopConfig.missingToolError`). */
+	public missingToolError?: AgentLoopConfig["missingToolError"];
 	public finishTurn?: FinishTurn;
 	public prepareRequest?: PrepareRequest;
 	public prepareNextTurn?: (
@@ -271,6 +275,7 @@ export class Agent {
 		this.beforeToolBatch = runtimeOptions.beforeToolBatch;
 		this.afterToolBatch = runtimeOptions.afterToolBatch;
 		this.onModelRevision = runtimeOptions.onModelRevision;
+		this.missingToolError = runtimeOptions.missingToolError;
 		this.finishTurn = runtimeOptions.finishTurn;
 		this.prepareRequest = runtimeOptions.prepareRequest;
 		this.prepareNextTurn = runtimeOptions.prepareNextTurn;
@@ -515,6 +520,7 @@ export class Agent {
 			beforeToolBatch: this.beforeToolBatch,
 			afterToolBatch: this.afterToolBatch,
 			onModelRevision: this.onModelRevision,
+			missingToolError: this.missingToolError,
 			finishTurn: this.finishTurn,
 			prepareRequest: this.prepareRequest,
 			prepareNextTurn:

@@ -454,6 +454,13 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 * Contract: must not throw or reject.
 	 */
 	onModelRevision?: (context: ModelRevisionContext, signal?: AbortSignal) => Promise<string | undefined>;
+
+	/**
+	 * The error text of a call naming a tool that is not in `context.tools` (`runToolCall()`: its `tools`); unset or
+	 * undefined: `Tool <name> not found`. Lets the app say where such a tool is, as for a tool only other tools may call.
+	 * The hooks do not run for the call.
+	 */
+	missingToolError?: (toolCall: AgentToolCall) => string | undefined;
 }
 
 /**
