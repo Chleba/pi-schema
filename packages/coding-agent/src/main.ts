@@ -33,6 +33,7 @@ import { createProcessLoginTerminal } from "./cli/auth-terminal.ts";
 import { resolveCredentialForPrint } from "./cli/credential-print.ts";
 import { processFileArguments } from "./cli/file-processor.ts";
 import { buildInitialMessage } from "./cli/initial-message.ts";
+import { isInstancesSubcommand, runInstancesCommand } from "./cli/instances-command.ts";
 import { listModels } from "./cli/list-models.ts";
 import { createProjectTrustContext } from "./cli/project-trust.ts";
 import { selectSession } from "./cli/session-picker.ts";
@@ -677,6 +678,11 @@ export async function main(cliArgs: string[], options?: MainOptions) {
 	if (args[0] === "mcp") {
 		const { runMcpCommand } = await loadMcpCommand();
 		process.exitCode = await runMcpCommand(args.slice(1), { cwd, agentDir });
+		return;
+	}
+
+	if (isInstancesSubcommand(args)) {
+		process.exitCode = await runInstancesCommand(args.slice(1), bootstrapSettingsManager);
 		return;
 	}
 

@@ -447,6 +447,7 @@ export class AgentSession {
 	// Event subscription state
 	private _unsubscribeAgent?: () => void;
 	private _eventListeners: AgentSessionEventListener[] = [];
+	private _modelChangeListeners: Array<() => void> = [];
 	private _isAgentRunActive = false;
 	private _promptPreflightCount = 0;
 	private _agentRunAbortRequested = false;
@@ -2852,12 +2853,24 @@ export class AgentSession {
 	// Model Management
 	// =========================================================================
 
+	/** Subscribe to model changes (setModel, cycleModel, session restore). */
+	onModelChange(listener: () => void): () => void {
+		this._modelChangeListeners.push(listener);
+		return () => {
+			const idx = this._modelChangeListeners.indexOf(listener);
+			if (idx !== -1) this._modelChangeListeners.splice(idx, 1);
+		};
+	}
+
 	private async _emitModelSelect(
 		nextModel: Model<any>,
 		previousModel: Model<any> | undefined,
 		source: "set" | "cycle" | "restore",
 	): Promise<void> {
 		if (modelsAreEqual(previousModel, nextModel)) return;
+		for (const listener of [...this._modelChangeListeners]) {
+			listener();
+		}
 		await this._extensionRunner.emit({
 			type: "model_select",
 			model: nextModel,

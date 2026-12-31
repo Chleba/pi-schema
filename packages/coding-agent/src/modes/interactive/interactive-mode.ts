@@ -105,6 +105,7 @@ import type {
 } from "../../core/extensions/index.ts";
 import { FooterDataProvider, type ReadonlyFooterDataProvider } from "../../core/footer-data-provider.ts";
 import { configureHttpDispatcher, formatHttpIdleTimeoutMs } from "../../core/http-dispatcher.ts";
+import { createSessionInstanceSource, InstanceReporter } from "../../core/instance-registry.ts";
 import { type AppKeybinding, KeybindingsManager } from "../../core/keybindings.ts";
 import { createCompactionSummaryMessage, createCustomMessage } from "../../core/messages.ts";
 import {
@@ -171,6 +172,7 @@ import { ExtensionEditorComponent } from "./components/extension-editor.ts";
 import { ExtensionInputComponent } from "./components/extension-input.ts";
 import { ExtensionSelectorComponent } from "./components/extension-selector.ts";
 import { FooterComponent, formatTokens } from "./components/footer.ts";
+import { InstanceMonitorComponent } from "./components/instance-monitor.ts";
 import { formatKeyText, keyDisplayText, keyHint, keyText, rawKeyHint } from "./components/keybinding-hints.ts";
 import { LoginDialogComponent } from "./components/login-dialog.ts";
 import { createMarkdownTransform } from "./components/markdown-transform.ts";
@@ -681,6 +683,7 @@ export class InteractiveMode {
 
 	// Agent subscription unsubscribe function
 	private unsubscribe?: () => void;
+	private unsubscribeModelChange?: () => void;
 	private signalCleanupHandlers: Array<() => void> = [];
 
 	// Track if editor is in bash mode (text starts with !)
@@ -709,6 +712,12 @@ export class InteractiveMode {
 		() => this.ui.terminal,
 		() => this.sessionManager.getSessionName(),
 	);
+
+	/** Publishes live status, model, task, and tmux coordinates for `pi instances` / `/instances`. */
+	private readonly instanceReporter = new InstanceReporter({
+		mode: "interactive",
+		source: createSessionInstanceSource(() => this.session),
+	});
 
 	/** Reports how to resume the session to terminals that support OSC 7577. Undefined without a token. */
 	private readonly programResume: ProgramResumeReporter | undefined;
@@ -1233,6 +1242,7 @@ export class InteractiveMode {
 		this.installConsoleCapture();
 		this.isInitialized = true;
 		this.programStatus.report();
+		this.instanceReporter.start();
 		this.programResume?.report();
 		this.ensurePngTranscoder();
 
@@ -2399,7 +2409,10 @@ export class InteractiveMode {
 
 		this.unsubscribe?.();
 		this.unsubscribe = undefined;
+		this.unsubscribeModelChange?.();
+		this.unsubscribeModelChange = undefined;
 		this.programStatus.reset();
+		this.instanceReporter.reset();
 		this.programResume?.report();
 		this.applyRuntimeSettings();
 
@@ -3041,8 +3054,13 @@ export class InteractiveMode {
 		this.editorContainer.clear();
 		this.editorContainer.addChild(component);
 		this.ui.setFocus(component);
-		this.programStatus.setBlocked("extension-dialog", top?.blocked);
+		this.setBlockedStatus("extension-dialog", top?.blocked);
 		this.ui.requestRender();
+	}
+
+	private setBlockedStatus(source: string, status: BlockedStatus | undefined): void {
+		this.programStatus.setBlocked(source, status);
+		this.instanceReporter.setBlocked(source, status);
 	}
 
 	/**
@@ -3305,7 +3323,7 @@ export class InteractiveMode {
 				if (!overlayHandle || !this.extensionOverlays.delete(overlayHandle)) return;
 				// Remove this overlay, not the topmost one: another overlay may have opened above it.
 				overlayHandle.hide();
-				if (overlayStatusSource) this.programStatus.setBlocked(overlayStatusSource, undefined);
+				if (overlayStatusSource) this.setBlockedStatus(overlayStatusSource, undefined);
 				disposeComponent();
 			};
 
@@ -3342,7 +3360,7 @@ export class InteractiveMode {
 						};
 						overlayHandle = this.ui.showOverlay(c, resolveOptions());
 						this.extensionOverlays.set(overlayHandle, removeOverlay);
-						if (overlayStatusSource) this.programStatus.setBlocked(overlayStatusSource, options?.blocked);
+						if (overlayStatusSource) this.setBlockedStatus(overlayStatusSource, options?.blocked);
 						// Expose handle to caller for visibility control
 						options?.onHandle?.(overlayHandle);
 					} else {
@@ -3434,6 +3452,7 @@ export class InteractiveMode {
 		this.defaultEditor.onAction("app.session.tree", () => this.showTreeSelector());
 		this.defaultEditor.onAction("app.session.fork", () => this.showUserMessageSelector());
 		this.defaultEditor.onAction("app.session.resume", () => this.showSessionSelector());
+		this.defaultEditor.onAction("app.instances.open", () => this.showInstanceMonitor());
 
 		this.defaultEditor.onChange = (text: string) => {
 			const wasBashMode = this.isBashMode;
@@ -3662,6 +3681,11 @@ export class InteractiveMode {
 				this.editor.setText("");
 				return;
 			}
+			if (text === "/instances") {
+				this.showInstanceMonitor();
+				this.editor.setText("");
+				return;
+			}
 			if (text === "/quit") {
 				this.editor.setText("");
 				await this.shutdown();
@@ -3728,6 +3752,10 @@ export class InteractiveMode {
 		this.unsubscribe = this.session.subscribe(async (event) => {
 			await this.handleEvent(event);
 		});
+		this.unsubscribeModelChange?.();
+		this.unsubscribeModelChange = this.session.onModelChange(() => {
+			this.instanceReporter.sync();
+		});
 	}
 
 	private async handleEvent(event: AgentSessionEvent): Promise<void> {
@@ -3737,6 +3765,7 @@ export class InteractiveMode {
 
 		this.footer.invalidate();
 		this.programStatus.handleEvent(event);
+		this.instanceReporter.handleEvent(event);
 		// The session file, and with it the resume command, appears when the first prompt is written, which
 		// happens after its message_end reaches listeners. The reply's message_start or the run's end sees it.
 		if (event.type === "message_start" || event.type === "agent_settled") this.programResume?.reportIfNone();
@@ -4820,6 +4849,7 @@ export class InteractiveMode {
 		if (this.isShuttingDown) return;
 		this.isShuttingDown = true;
 		this.recordCrash("terminal_lost", error);
+		this.instanceReporter.dispose();
 		killTrackedDetachedChildren();
 		void this.runtimeHost.dispose().finally(exit);
 	}
@@ -4853,6 +4883,9 @@ export class InteractiveMode {
 		} catch {}
 		try {
 			this.restoreConsoleCapture();
+		} catch {}
+		try {
+			this.instanceReporter.dispose();
 		} catch {}
 		try {
 			this.ui.stop();
@@ -6258,6 +6291,30 @@ export class InteractiveMode {
 		});
 	}
 
+	private showInstanceMonitor(): void {
+		this.showSelector((done) => {
+			const maxVisibleRows = Math.max(4, Math.floor(Math.max(10, this.ui.terminal.rows - 12) / 2));
+			const monitor = new InstanceMonitorComponent({
+				fallbackCwd: this.sessionManager.getCwd(),
+				maxVisibleRows,
+				requestRender: () => this.ui.requestRender(),
+				onJump: () => {
+					done();
+					this.ui.requestRender();
+				},
+				onClose: () => {
+					done();
+					this.ui.requestRender();
+				},
+			});
+			return {
+				component: monitor,
+				focus: monitor,
+				dispose: () => monitor.dispose(),
+			};
+		});
+	}
+
 	private async handleResumeSession(
 		sessionPath: string,
 		options?: Parameters<ExtensionCommandContext["switchSession"]>[1],
@@ -6869,7 +6926,7 @@ export class InteractiveMode {
 		providerName: string,
 		method: "api_key" | "oauth",
 	): Promise<void> {
-		this.programStatus.setBlocked("login", { kind: "auth", message: `Log in to ${providerName}` });
+		this.setBlockedStatus("login", { kind: "auth", message: `Log in to ${providerName}` });
 		try {
 			await this.session.modelRuntime.login(
 				providerId,
@@ -6882,7 +6939,7 @@ export class InteractiveMode {
 				{ getDeviceId: () => this.settingsManager.getOrCreateDeviceId() },
 			);
 		} finally {
-			this.programStatus.setBlocked("login", undefined);
+			this.setBlockedStatus("login", undefined);
 		}
 	}
 
@@ -7709,8 +7766,13 @@ export class InteractiveMode {
 		this.clearExtensionTerminalInputListeners();
 		this.footer.dispose();
 		this.footerDataProvider.dispose();
+		this.instanceReporter.dispose();
 		if (this.unsubscribe) {
 			this.unsubscribe();
+		}
+		if (this.unsubscribeModelChange) {
+			this.unsubscribeModelChange();
+			this.unsubscribeModelChange = undefined;
 		}
 		if (this.isInitialized) {
 			this.stopInteractiveTui(fullscreenExitOutput);

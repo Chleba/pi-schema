@@ -609,6 +609,7 @@ export const VERSION: string = pkg.version || "0.0.0";
 // e.g., PI_CODING_AGENT_DIR or TAU_CODING_AGENT_DIR
 export const ENV_AGENT_DIR = `${APP_NAME.toUpperCase()}_CODING_AGENT_DIR`;
 export const ENV_SESSION_DIR = `${APP_NAME.toUpperCase()}_CODING_AGENT_SESSION_DIR`;
+export const ENV_INSTANCES_DIR = `${APP_NAME.toUpperCase()}_INSTANCES_DIR`;
 
 export function expandTildePath(path: string): string {
 	return normalizePath(path);
@@ -694,4 +695,24 @@ export function getSessionsDir(): string {
 /** Get path to debug log file */
 export function getDebugLogPath(): string {
 	return join(getAgentDir(), `${APP_NAME}-debug.log`);
+}
+
+/**
+ * Get directory where running pi instances publish their live state files.
+ * Uses PI_INSTANCES_DIR when set, isolates custom --agent-dir profiles under getAgentDir(),
+ * prefers XDG_RUNTIME_DIR (tmpfs on Linux) for the default profile, and falls back to getAgentDir().
+ */
+export function getInstancesDir(): string {
+	const envDir = process.env[ENV_INSTANCES_DIR];
+	if (envDir) {
+		return expandTildePath(envDir);
+	}
+	if (!usesDefaultAgentDir()) {
+		return join(getAgentDir(), "instances");
+	}
+	const runtimeDir = process.env.XDG_RUNTIME_DIR;
+	if (runtimeDir) {
+		return join(runtimeDir, APP_NAME, "instances");
+	}
+	return join(getAgentDir(), "instances");
 }

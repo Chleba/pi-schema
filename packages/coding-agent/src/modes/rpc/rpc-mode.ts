@@ -19,6 +19,7 @@ import type {
 	ExtensionWidgetOptions,
 	WorkingIndicatorOptions,
 } from "../../core/extensions/index.ts";
+import { createSessionInstanceSource, InstanceReporter } from "../../core/instance-registry.ts";
 import {
 	flushRawStdout,
 	takeOverStdout,
@@ -56,7 +57,13 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 	takeOverStdout();
 	let session = runtimeHost.session;
 	let unsubscribe: (() => void) | undefined;
+	let unsubscribeModelChange: (() => void) | undefined;
 	let unsubscribeBackpressure: (() => void) | undefined;
+	const instanceReporter = new InstanceReporter({
+		mode: "rpc",
+		source: createSessionInstanceSource(() => runtimeHost.session),
+	});
+	instanceReporter.start();
 
 	const output = (obj: RpcResponse | RpcExtensionUIRequest | object) => {
 		writeRawStdout(serializeJsonLine(obj));
@@ -325,12 +332,18 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 		session = runtimeHost.session;
 		// Subscribe before binding so events emitted by session_start handlers (e.g. appended entries) reach the client.
 		unsubscribe?.();
+		unsubscribeModelChange?.();
 		unsubscribeBackpressure?.();
+		instanceReporter.reset();
 		unsubscribe = session.subscribe((event) => {
+			instanceReporter.handleEvent(event);
 			output(toJsonEvent(event));
 			if (event.type === "agent_settled") {
 				checkShutdownRequested();
 			}
+		});
+		unsubscribeModelChange = session.onModelChange(() => {
+			instanceReporter.sync();
 		});
 		unsubscribeBackpressure = session.agent.subscribe(async () => {
 			await waitForRawStdoutBackpressure();
@@ -733,7 +746,9 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 		if (shuttingDown) return;
 		shuttingDown = true;
 		unsubscribe?.();
+		unsubscribeModelChange?.();
 		unsubscribeBackpressure?.();
+		instanceReporter.dispose();
 		await runtimeHost.dispose();
 		detachInput();
 		process.stdin.pause();

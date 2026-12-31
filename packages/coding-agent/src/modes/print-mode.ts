@@ -8,6 +8,7 @@
 
 import type { AssistantMessage, ImageContent } from "@earendil-works/pi-ai";
 import type { AgentSessionRuntime } from "../core/agent-session-runtime.ts";
+import { createSessionInstanceSource, InstanceReporter } from "../core/instance-registry.ts";
 import { flushRawStdout, waitForRawStdoutBackpressure, writeRawStdout } from "../core/output-guard.ts";
 import { killTrackedDetachedChildren } from "../utils/shell.ts";
 import { writeDiagnosticsToStderr } from "./diagnostics-stderr.ts";
@@ -36,8 +37,14 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 	let exitCode = 0;
 	let session = runtimeHost.session;
 	let unsubscribe: (() => void) | undefined;
+	let unsubscribeModelChange: (() => void) | undefined;
 	let unsubscribeBackpressure: (() => void) | undefined;
 	let disposing: Promise<void> | undefined;
+	const instanceReporter = new InstanceReporter({
+		mode: "print",
+		source: createSessionInstanceSource(() => runtimeHost.session),
+	});
+	instanceReporter.start();
 	// SIGTERM/SIGHUP received so far. Only a repeated signal forces exit during disposal.
 	let signalCount = 0;
 	const signalCleanupHandlers: Array<() => void> = [];
@@ -46,7 +53,9 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 	const disposeRuntime = (): Promise<void> => {
 		disposing ??= (async () => {
 			unsubscribe?.();
+			unsubscribeModelChange?.();
 			unsubscribeBackpressure?.();
+			instanceReporter.dispose();
 			await runtimeHost.dispose();
 		})();
 		return disposing;
@@ -81,11 +90,17 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 		session = runtimeHost.session;
 		// Subscribe before binding so events emitted by session_start handlers (e.g. appended entries) reach the JSON output.
 		unsubscribe?.();
+		unsubscribeModelChange?.();
 		unsubscribeBackpressure?.();
+		instanceReporter.reset();
 		unsubscribe = session.subscribe((event) => {
+			instanceReporter.handleEvent(event);
 			if (mode === "json") {
 				writeRawStdout(`${JSON.stringify(toJsonEvent(event))}\n`);
 			}
+		});
+		unsubscribeModelChange = session.onModelChange(() => {
+			instanceReporter.sync();
 		});
 		unsubscribeBackpressure =
 			mode === "json"

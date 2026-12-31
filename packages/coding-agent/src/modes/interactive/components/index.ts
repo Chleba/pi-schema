@@ -19,6 +19,15 @@ export {
 	type FirstTimeSetupResult,
 } from "./first-time-setup.ts";
 export { FooterComponent } from "./footer.ts";
+export {
+	type InstanceGroup,
+	type InstanceGroupMode,
+	type InstanceMonitorActions,
+	InstanceMonitorComponent,
+	type InstanceMonitorOptions,
+	type InstanceStatusFilter,
+	type InstanceTreeRow,
+} from "./instance-monitor.ts";
 export { keyHint, keyText, rawKeyHint } from "./keybinding-hints.ts";
 export { LoginDialogComponent } from "./login-dialog.ts";
 export { ModelSelectorComponent } from "./model-selector.ts";

@@ -169,6 +169,30 @@ const APP_KEYBINDINGS = {
 		defaultKeys: "shift+ctrl+o",
 		description: "Tree filter: cycle backward",
 	},
+	"app.instances.open": {
+		defaultKeys: [],
+		description: "Open running instances monitor",
+	},
+	"app.instances.toggleFilter": {
+		defaultKeys: "ctrl+f",
+		description: "Cycle instance status filter",
+	},
+	"app.instances.spawn": {
+		defaultKeys: "ctrl+n",
+		description: "Spawn new pi instance in tmux",
+	},
+	"app.instances.sendPrompt": {
+		defaultKeys: "ctrl+p",
+		description: "Send prompt to selected instance",
+	},
+	"app.instances.abort": {
+		defaultKeys: "ctrl+x",
+		description: "Interrupt selected running instance",
+	},
+	"app.instances.kill": {
+		defaultKeys: "ctrl+d",
+		description: "Stop selected instance",
+	},
 } as const satisfies KeybindingDefinitions;
 
 export type AppKeybinding = keyof typeof APP_KEYBINDINGS;
