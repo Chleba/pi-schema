@@ -754,6 +754,8 @@ export class AgentSupervisor {
 			id: actor.id,
 			role: actor.role,
 			label: `${actor.id} [${actor.model.id}·${actor.effort ?? "off"}]`,
+			model: { provider: actor.model.provider, id: actor.model.id },
+			thinkingLevel: (actor.effort ?? "off") as ThinkingLevel,
 			at: actor.startedAt,
 		});
 		emitSubagentPanelEvent({

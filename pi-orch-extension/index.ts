@@ -1,4 +1,5 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { clearInstanceWorkers, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { clearTrackedSubagentWorkers } from "./live-panels.ts";
 
 import { registerAsyncOrchestrator } from "./agent-supervisor.ts";
 import { loadOrchConfig } from "./config.ts";
@@ -62,6 +63,8 @@ export default function orchExtension(pi: ExtensionAPI): void {
 		}
 		resetRuntimeTodos(runtimeState);
 		await disposeOrchSubagentSessions();
+		clearTrackedSubagentWorkers();
+		clearInstanceWorkers();
 		clearOrchStatus(ctx);
 		clearTodoUi(ctx);
 		if (ctx.hasUI) {

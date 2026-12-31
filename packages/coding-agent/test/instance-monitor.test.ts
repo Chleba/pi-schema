@@ -30,6 +30,7 @@ function makeInstance(overrides: Partial<LiveInstance> & { pid: number }): LiveI
 		currentTask: overrides.currentTask,
 		currentTool: overrides.currentTool,
 		activeToolCount: overrides.activeToolCount ?? (overrides.currentTool ? 1 : 0),
+		workers: overrides.workers,
 		startedAt: overrides.startedAt ?? 1000,
 		stateChangedAt: overrides.stateChangedAt ?? 2000,
 		updatedAt: overrides.updatedAt ?? 2000,
@@ -204,6 +205,78 @@ describe("InstanceMonitorComponent", () => {
 			// Escape closes monitor.
 			monitor.handleInput("\x1b");
 			expect(onClose).toHaveBeenCalledTimes(1);
+		} finally {
+			monitor.dispose();
+		}
+	});
+
+	it("renders nested worker subagents and lets Enter jump to the parent tmux pane", () => {
+		const instances: LiveInstance[] = [
+			makeInstance({
+				pid: 301,
+				cwd: "/work/orch",
+				state: "working",
+				statusMessage: "2 workers active",
+				stateChangedAt: 50_000,
+				workers: [
+					{
+						id: "worker-1",
+						role: "worker",
+						label: "worker-1 [qwen]",
+						state: "working",
+						model: { provider: "chd-gateway", id: "qwen3-coder" },
+						currentTool: "edit: src/router.ts",
+						startedAt: 60_000,
+					},
+					{
+						id: "val-1",
+						role: "validator",
+						label: "val-1 [glm]",
+						state: "waiting",
+						startedAt: 65_000,
+					},
+				],
+				tmux: { paneId: "%20", sessionName: "orch", windowIndex: 0, windowName: "pi", paneIndex: 0 },
+			}),
+		];
+
+		const focusPane = vi.fn(() => ({ ok: true as const }));
+		const onJump = vi.fn();
+
+		const monitor = new InstanceMonitorComponent({
+			currentPid: 999,
+			initialGroupMode: "tmux",
+			enableLiveUpdates: false,
+			now: () => 80_000,
+			actions: {
+				listInstances: () => instances,
+				focusPane,
+			},
+			onJump,
+		});
+
+		try {
+			const rendered = monitor.render(90);
+			for (const line of rendered) {
+				expect(visibleWidth(line)).toBeLessThanOrEqual(90);
+			}
+			const plain = rendered.map(stripAnsi).join("\n");
+			expect(plain).toContain("2 workers");
+			expect(plain).toContain("worker-1 [qwen]");
+			expect(plain).toContain("edit: src/router.ts");
+			expect(plain).toContain("val-1 [glm]");
+			expect(plain).toContain("! waiting");
+
+			// Move down from instance row onto first worker row and press Enter.
+			monitor.handleInput("\x1b[B");
+			expect(monitor.getSelectedRow()?.kind).toBe("worker");
+			monitor.handleInput("\r");
+			expect(focusPane).toHaveBeenCalledWith("%20");
+			expect(onJump).toHaveBeenCalledTimes(1);
+
+			// Search matches worker tool text.
+			const filtered = buildInstanceTreeRows(instances, "tmux", "all", "router.ts", new Set());
+			expect(filtered.rows.some((r) => r.kind === "worker")).toBe(true);
 		} finally {
 			monitor.dispose();
 		}

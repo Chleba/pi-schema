@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ENV_AGENT_DIR, ENV_INSTANCES_DIR, getInstancesDir } from "../src/config.ts";
 import type { AgentSessionEvent } from "../src/core/agent-session.ts";
 import {
+	buildTmuxSyncCommands,
+	clearInstanceWorkers,
+	escapeTmuxFormatText,
+	formatTmuxPaneStatus,
+	formatTmuxRollupStatus,
 	formatToolActivity,
 	getInstanceFilePath,
 	type InstanceModelInfo,
@@ -15,6 +20,8 @@ import {
 	type LiveTmuxPane,
 	listLiveInstances,
 	parseInstanceRecord,
+	removeInstanceWorker,
+	reportInstanceWorker,
 	summarizePromptTask,
 	writeInstanceRecord,
 } from "../src/core/instance-registry.ts";
@@ -37,6 +44,7 @@ describe("instance-registry", () => {
 	});
 
 	afterEach(() => {
+		clearInstanceWorkers();
 		vi.unstubAllEnvs();
 		rmSync(tempDir, { recursive: true, force: true });
 	});
@@ -97,7 +105,9 @@ describe("instance-registry", () => {
 				"%12",
 				{
 					paneId: "%12",
+					sessionId: "$1",
 					sessionName: "renamed-session",
+					windowId: "@2",
 					windowIndex: 2,
 					windowName: "editor",
 					paneIndex: 1,
@@ -253,5 +263,147 @@ describe("instance-registry", () => {
 		// Dispose removes the state file.
 		reporter.dispose();
 		expect(existsSync(getInstanceFilePath(tempDir, 5151))).toBe(false);
+	});
+
+	it("tracks active worker subagents and promotes idle parent state to working/blocked", () => {
+		const reporter = new InstanceReporter({
+			mode: "interactive",
+			instancesDir: tempDir,
+			pid: 6161,
+			now: () => 50_000,
+			resolveTmux: async () => undefined,
+			registerExitHook: false,
+			source: {
+				getCwd: () => "/work/orch",
+				getSessionId: () => "sess-orch",
+				getSessionFile: () => undefined,
+				getSessionName: () => "Main orch",
+				getModel: () => ({ provider: "chd-gateway", id: "nemochonk-nano-95b" }),
+				getThinkingLevel: () => "high",
+			},
+		});
+
+		const readCurrent = (): InstanceRecord => {
+			const raw = JSON.parse(readFileSync(getInstanceFilePath(tempDir, 6161), "utf-8")) as unknown;
+			return parseInstanceRecord(raw)!;
+		};
+
+		reporter.start();
+		expect(readCurrent().state).toBe("idle");
+
+		reportInstanceWorker({
+			id: "worker-1",
+			role: "worker",
+			label: "worker-1 [qwen]",
+			state: "working",
+			model: { provider: "chd-gateway", id: "qwen3-coder" },
+			currentTool: "edit: src/app.ts",
+			startedAt: 45_000,
+		});
+
+		let snapshot = readCurrent();
+		expect(snapshot.state).toBe("working");
+		expect(snapshot.statusMessage).toBe("1 worker active");
+		expect(snapshot.workers).toHaveLength(1);
+		expect(snapshot.workers?.[0]?.currentTool).toBe("edit: src/app.ts");
+
+		reportInstanceWorker({
+			id: "worker-1",
+			role: "worker",
+			label: "worker-1 [qwen]",
+			state: "waiting",
+			startedAt: 45_000,
+		});
+		snapshot = readCurrent();
+		expect(snapshot.state).toBe("blocked");
+		expect(snapshot.statusMessage).toBe("1 worker waiting");
+
+		removeInstanceWorker("worker-1");
+		snapshot = readCurrent();
+		expect(snapshot.state).toBe("idle");
+		expect(snapshot.workers).toBeUndefined();
+
+		reporter.dispose();
+	});
+
+	it("formats tmux choose-tree status strings safely and builds batched sync commands", () => {
+		expect(escapeTmuxFormatText("fix #{bad} #[bg=red]")).toBe("fix ##{bad} ##[bg=red]");
+
+		const livePanes = new Map<string, LiveTmuxPane>([
+			[
+				"%1",
+				{
+					paneId: "%1",
+					sessionId: "$1",
+					sessionName: "api",
+					windowId: "@1",
+					windowIndex: 0,
+					windowName: "pi",
+					paneIndex: 0,
+					paneActive: true,
+					windowActive: true,
+					sessionAttached: true,
+				},
+			],
+			[
+				"%2",
+				{
+					paneId: "%2",
+					sessionId: "$2",
+					sessionName: "shell",
+					windowId: "@2",
+					windowIndex: 0,
+					windowName: "bash",
+					paneIndex: 0,
+					paneActive: true,
+					windowActive: true,
+					sessionAttached: false,
+				},
+			],
+		]);
+
+		const instance: InstanceRecord = {
+			version: 1,
+			pid: 7001,
+			app: "pi",
+			mode: "interactive",
+			cwd: "/work/api",
+			sessionId: "s1",
+			model: { provider: "chd-gateway", id: "nemochonk-nano-95b" },
+			state: "working",
+			activeToolCount: 0,
+			workers: [
+				{
+					id: "w1",
+					role: "worker",
+					state: "working",
+					currentTool: "bash: npm test #1",
+					startedAt: 1000,
+				},
+			],
+			startedAt: 1000,
+			stateChangedAt: 2000,
+			updatedAt: 2000,
+			tmux: { paneId: "%1", sessionName: "api", windowId: "@1", windowIndex: 0, windowName: "pi", paneIndex: 0 },
+		};
+
+		const paneFmt = formatTmuxPaneStatus(instance);
+		expect(paneFmt).toContain("● working");
+		expect(paneFmt).toContain("[1w]");
+		expect(paneFmt).toContain("nemochonk-nano-95b");
+		expect(paneFmt).toContain("bash: npm test ##1");
+		expect(paneFmt).not.toContain("#[default]");
+
+		const rollupFmt = formatTmuxRollupStatus([instance]);
+		expect(rollupFmt).toContain("● 1 working");
+		expect(rollupFmt).toContain("(1w)");
+
+		const cmds = buildTmuxSyncCommands([instance], livePanes).join(" ");
+		expect(cmds).toContain("set-option -pq -t %1 @pi_status");
+		expect(cmds).toContain("set-option -wq -t @1 @pi_window_status");
+		expect(cmds).toContain("set-option -q -t $1 @pi_session_status");
+		expect(cmds).toContain("set-option -puq -t %2 @pi_status");
+		expect(cmds).toContain("set-option -wuq -t @2 @pi_window_status");
+		expect(cmds).toContain("set-option -uq -t $2 @pi_session_status");
 	});
 });

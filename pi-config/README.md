@@ -80,7 +80,8 @@ Pass `--skip-tmux` to leave `~/.config/tmux/` untouched.
 ### Tmux keybindings (`tmux/tmux.conf`)
 
 - `Ctrl+s` — prefix (`Prefix + r` reloads config)
-- `Prefix + P` — opens `pi instances` popup (live tree of all running `pi` instances across tmux sessions)
+- `Prefix + w` — tmux native session/window tree enriched with live `pi` status, model, active tool, and active worker count
+- `Prefix + P` — opens `pi instances` popup (live tree of all running `pi` instances and nested worker subagents across tmux sessions)
 - `Prefix + A` — opens `pi instances --active` popup (only working/blocked `pi` instances)
 - `Prefix + h/j/k/l` — vim pane navigation; vi copy-mode (`v` select, `y` yank to clipboard)
 

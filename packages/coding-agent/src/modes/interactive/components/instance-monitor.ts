@@ -12,9 +12,11 @@ import {
 import { getInstancesDir } from "../../../config.ts";
 import {
 	abortInstance,
+	countActiveWorkers,
 	focusTmuxPane,
 	type InstanceActionResult,
 	type InstanceState,
+	type InstanceWorkerInfo,
 	isInsideTmux,
 	killInstance,
 	type LiveInstance,
@@ -41,6 +43,7 @@ export interface InstanceGroup {
 	blockedCount: number;
 	errorCount: number;
 	idleCount: number;
+	workerCount: number;
 }
 
 export type InstanceTreeRow =
@@ -55,6 +58,15 @@ export type InstanceTreeRow =
 			key: string;
 			group: InstanceGroup;
 			instance: LiveInstance;
+			isLast: boolean;
+	  }
+	| {
+			kind: "worker";
+			key: string;
+			group: InstanceGroup;
+			instance: LiveInstance;
+			worker: InstanceWorkerInfo;
+			parentIsLast: boolean;
 			isLast: boolean;
 	  };
 
@@ -122,6 +134,15 @@ function matchesStatusFilter(instance: LiveInstance, filter: InstanceStatusFilte
 
 function matchesSearchQuery(instance: LiveInstance, tokens: readonly string[]): boolean {
 	if (tokens.length === 0) return true;
+	const workerTokens =
+		instance.workers?.flatMap((worker) => [
+			worker.id,
+			worker.role,
+			worker.label,
+			worker.state,
+			worker.model ? `${worker.model.provider}/${worker.model.id}` : undefined,
+			worker.currentTool,
+		]) ?? [];
 	const haystack = [
 		instance.tmux?.sessionName,
 		instance.tmux?.windowName,
@@ -137,6 +158,7 @@ function matchesSearchQuery(instance: LiveInstance, tokens: readonly string[]): 
 		instance.currentTask,
 		instance.statusMessage,
 		String(instance.pid),
+		...workerTokens,
 	]
 		.filter((part): part is string => Boolean(part))
 		.join(" ")
@@ -197,6 +219,7 @@ export function buildInstanceTreeRows(
 				blockedCount: 0,
 				errorCount: 0,
 				idleCount: 0,
+				workerCount: 0,
 			};
 			byGroup.set(key, group);
 		}
@@ -205,6 +228,7 @@ export function buildInstanceTreeRows(
 		else if (instance.state === "blocked") group.blockedCount++;
 		else if (instance.state === "error") group.errorCount++;
 		else group.idleCount++;
+		group.workerCount += countActiveWorkers(instance);
 	}
 
 	const groups = [...byGroup.values()];
@@ -238,13 +262,27 @@ export function buildInstanceTreeRows(
 		if (collapsed) continue;
 		for (let i = 0; i < group.instances.length; i++) {
 			const instance = group.instances[i]!;
+			const instanceIsLast = i === group.instances.length - 1;
 			rows.push({
 				kind: "instance",
 				key: `instance:${instance.pid}`,
 				group,
 				instance,
-				isLast: i === group.instances.length - 1,
+				isLast: instanceIsLast,
 			});
+			const workers = instance.workers ?? [];
+			for (let j = 0; j < workers.length; j++) {
+				const worker = workers[j]!;
+				rows.push({
+					kind: "worker",
+					key: `worker:${instance.pid}:${worker.id}`,
+					group,
+					instance,
+					worker,
+					parentIsLast: instanceIsLast,
+					isLast: j === workers.length - 1,
+				});
+			}
 		}
 	}
 
@@ -256,6 +294,9 @@ function summarizeGroupCounts(group: InstanceGroup): string {
 	if (group.workingCount > 0) parts.push(theme.fg("accent", `${group.workingCount} working`));
 	if (group.blockedCount > 0) parts.push(theme.fg("warning", `${group.blockedCount} blocked`));
 	if (group.errorCount > 0) parts.push(theme.fg("error", `${group.errorCount} error`));
+	if (group.workerCount > 0) {
+		parts.push(theme.fg("warning", `${group.workerCount} worker${group.workerCount === 1 ? "" : "s"}`));
+	}
 	if (group.idleCount > 0) parts.push(theme.fg("muted", `${group.idleCount} idle`));
 	return parts.join(theme.fg("dim", " · "));
 }
@@ -589,7 +630,8 @@ export class InstanceMonitorComponent extends Container implements Focusable {
 
 	private getSelectedInstance(): LiveInstance | undefined {
 		const row = this.rows[this.selectedIndex];
-		return row?.kind === "instance" ? row.instance : undefined;
+		if (!row || row.kind === "group") return undefined;
+		return row.instance;
 	}
 
 	handleInput(data: string): void {
@@ -649,7 +691,7 @@ export class InstanceMonitorComponent extends Container implements Focusable {
 			const selected = this.rows[this.selectedIndex];
 			let cwd = this.fallbackCwd;
 			let tmuxSession: string | undefined;
-			if (selected?.kind === "instance") {
+			if (selected?.kind === "instance" || selected?.kind === "worker") {
 				cwd = selected.instance.cwd;
 				tmuxSession = selected.instance.tmux?.sessionName;
 			} else if (selected?.kind === "group") {
@@ -713,6 +755,11 @@ export class InstanceMonitorComponent extends Container implements Focusable {
 			if (selected?.kind === "group" && !selected.collapsed) {
 				this.collapsedGroups.add(selected.group.key);
 				this.rebuildRows();
+			} else if (selected?.kind === "worker") {
+				const parentInstanceIndex = this.rows.findIndex(
+					(row) => row.kind === "instance" && row.instance.pid === selected.instance.pid,
+				);
+				if (parentInstanceIndex !== -1) this.selectIndex(parentInstanceIndex);
 			} else if (selected?.kind === "instance") {
 				const parentIndex = this.rows.findIndex(
 					(row) => row.kind === "group" && row.group.key === selected.group.key,
@@ -811,17 +858,22 @@ export class InstanceMonitorComponent extends Container implements Focusable {
 		let blocked = 0;
 		let errorCount = 0;
 		let idle = 0;
+		let activeWorkers = 0;
 		for (const instance of this.instances) {
 			if (instance.state === "working") working++;
 			else if (instance.state === "blocked") blocked++;
 			else if (instance.state === "error") errorCount++;
 			else idle++;
+			activeWorkers += countActiveWorkers(instance);
 		}
 
 		const countParts: string[] = [];
 		if (working > 0) countParts.push(theme.fg("accent", `● ${working} working`));
 		if (blocked > 0) countParts.push(theme.fg("warning", `! ${blocked} blocked`));
 		if (errorCount > 0) countParts.push(theme.fg("error", `✗ ${errorCount} error`));
+		if (activeWorkers > 0) {
+			countParts.push(theme.fg("warning", `${activeWorkers} worker${activeWorkers === 1 ? "" : "s"}`));
+		}
 		if (idle > 0 || countParts.length === 0) countParts.push(theme.fg("muted", `○ ${idle} idle`));
 
 		const leftRaw = `${theme.bold("Instances")}  ${countParts.join(theme.fg("dim", " · "))}`;
@@ -910,10 +962,16 @@ export class InstanceMonitorComponent extends Container implements Focusable {
 		for (let i = startIndex; i < endIndex; i++) {
 			const row = this.rows[i]!;
 			const isSelected = i === this.selectedIndex;
-			if (row.kind === "group") {
-				lines.push(this.renderGroupRow(row, isSelected, width));
-			} else {
-				lines.push(...this.renderInstanceRow(row, isSelected, width, spinner, nowMs));
+			switch (row.kind) {
+				case "group":
+					lines.push(this.renderGroupRow(row, isSelected, width));
+					break;
+				case "instance":
+					lines.push(...this.renderInstanceRow(row, isSelected, width, spinner, nowMs));
+					break;
+				case "worker":
+					lines.push(this.renderWorkerRow(row, isSelected, width, spinner, nowMs));
+					break;
 			}
 		}
 
@@ -926,7 +984,7 @@ export class InstanceMonitorComponent extends Container implements Focusable {
 
 	private computeVisibleWindow(): { startIndex: number; endIndex: number } {
 		const budgetLines = Math.max(4, this.maxVisibleRows * 2);
-		const rowHeight = (row: InstanceTreeRow) => (row.kind === "group" ? 1 : 2);
+		const rowHeight = (row: InstanceTreeRow) => (row.kind === "instance" ? 2 : 1);
 
 		let startIndex = this.selectedIndex;
 		let endIndex = this.selectedIndex + 1;
@@ -1010,12 +1068,47 @@ export class InstanceMonitorComponent extends Container implements Focusable {
 		const line1 = truncateToWidth(`${clampedLeft1}${" ".repeat(pad1)}${elapsed}`, width, "…");
 
 		const detailText = buildDetailLine(instance, this.groupMode);
-		const line2 = truncateToWidth(`  ${gutter}${detailText}`, width, "…");
+		const hasWorkers = (instance.workers?.length ?? 0) > 0;
+		const childPipe = hasWorkers ? theme.fg("borderMuted", "│  ") : "";
+		const line2 = truncateToWidth(`  ${gutter}${childPipe}${detailText}`, width, "…");
 
 		if (isSelected) {
 			return [theme.bg("selectedBg", padToWidth(line1, width)), theme.bg("selectedBg", padToWidth(line2, width))];
 		}
 		return [line1, line2];
+	}
+
+	private renderWorkerRow(
+		row: Extract<InstanceTreeRow, { kind: "worker" }>,
+		isSelected: boolean,
+		width: number,
+		spinner: string,
+		nowMs: number,
+	): string {
+		const { worker, parentIsLast, isLast } = row;
+		const cursor = isSelected ? theme.fg("accent", "› ") : "  ";
+		const outerGutter = theme.fg("borderMuted", parentIsLast ? "   " : "│  ");
+		const connector = theme.fg("borderMuted", isLast ? "└─ " : "├─ ");
+
+		const stateBadge =
+			worker.state === "working"
+				? theme.fg("accent", `${spinner} working`)
+				: worker.state === "waiting"
+					? theme.fg("warning", "! waiting")
+					: theme.fg("muted", "○ idle");
+
+		const label = worker.label ?? `${worker.id} [${worker.role}]`;
+		const modelPart = worker.model ? `  ${theme.fg("muted", `${worker.model.provider}/${worker.model.id}`)}` : "";
+		const toolPart = worker.currentTool ? `  ${theme.fg("toolTitle", worker.currentTool)}` : "";
+		const elapsed = theme.fg("dim", formatElapsedDuration(nowMs - worker.startedAt));
+
+		const left = `${cursor}${outerGutter}${connector}${theme.fg("text", label)}  ${stateBadge}${modelPart}${toolPart}`;
+		const rightWidth = visibleWidth(elapsed);
+		const maxLeftWidth = Math.max(0, width - rightWidth - 2);
+		const clampedLeft = truncateToWidth(left, maxLeftWidth, "…");
+		const pad = Math.max(1, width - visibleWidth(clampedLeft) - rightWidth);
+		const line = truncateToWidth(`${clampedLeft}${" ".repeat(pad)}${elapsed}`, width, "…");
+		return isSelected ? theme.bg("selectedBg", padToWidth(line, width)) : line;
 	}
 }
 

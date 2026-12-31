@@ -391,6 +391,8 @@ export async function spawnOrchSubagent(request: OrchSubagentRequest): Promise<O
 		id: panelRunId,
 		role: request.role,
 		label: request.label ?? request.role,
+		model: { provider: model.provider, id: model.id },
+		thinkingLevel: request.thinkingLevel,
 		at: startedAt,
 	});
 	let session: OrchSubagentSession;

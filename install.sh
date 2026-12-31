@@ -350,6 +350,11 @@ if [[ "$SKIP_TMUX" -eq 0 && -d "$REPO_ROOT/pi-config/tmux" ]]; then
 	link_into_agent "$REPO_ROOT/pi-config/tmux/tmux.conf" "$TMUX_CONFIG_DIR/tmux.conf"
 	link_into_agent "$REPO_ROOT/pi-config/tmux/env.sh"    "$TMUX_CONFIG_DIR/env.sh"
 
+	if [[ -e "$HOME/.tmux.conf" || -L "$HOME/.tmux.conf" ]]; then
+		warn "$HOME/.tmux.conf exists and takes precedence over $TMUX_CONFIG_DIR/tmux.conf in tmux."
+		echo "  Move or remove $HOME/.tmux.conf so tmux loads the versioned config." >&2
+	fi
+
 	if command -v tmux >/dev/null 2>&1; then
 		TPM_DIR="$TMUX_CONFIG_DIR/plugins/tpm"
 		if [[ "$OFFLINE" -eq 0 ]]; then
@@ -376,6 +381,9 @@ if [[ "$SKIP_TMUX" -eq 0 && -d "$REPO_ROOT/pi-config/tmux" ]]; then
 			log "Reloading active tmux server configuration"
 			if ! tmux source-file "$TMUX_CONFIG_DIR/tmux.conf"; then
 				warn "Failed to reload running tmux config (non-fatal). Press Prefix + r inside tmux."
+			fi
+			if [[ -x "$BIN_DIR/pi" ]]; then
+				"$BIN_DIR/pi" instances --sync-tmux >/dev/null 2>&1 || true
 			fi
 		fi
 	else
@@ -465,5 +473,5 @@ echo
 echo "Next steps on a fresh machine:"
 echo "  1. Restore $AGENT_DIR/auth.json OR run 'pi' and execute '/login chd-gateway'"
 echo "  2. Run 'pi --list-models' to verify gateway/backend models"
-echo "  3. Inside tmux: Prefix (Ctrl+s) + P opens 'pi instances', Prefix + A opens active/blocked instances"
+echo "  3. Inside tmux: Prefix (Ctrl+s) + w shows live pi status in tree; Prefix + P / A open 'pi instances' popups"
 echo "  4. Inside pi: run '/instances' or '/help' to inspect commands, schema decisions, and agents"

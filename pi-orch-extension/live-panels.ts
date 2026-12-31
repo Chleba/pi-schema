@@ -1,4 +1,10 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import {
+	type ExtensionContext,
+	type InstanceWorkerInfo,
+	removeInstanceWorker,
+	reportInstanceWorker,
+} from "@earendil-works/pi-coding-agent";
 import type { OrchLivePanelStyle, OrchRoleName } from "./config.ts";
 import { GLYPHS } from "./constants.ts";
 import { truncateToWidth, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
@@ -39,7 +45,15 @@ export type LiveRunState = {
 };
 
 export type SubagentPanelEvent =
-	| { type: "run_start"; id: string; role: OrchRoleName; label: string; at: number }
+	| {
+			type: "run_start";
+			id: string;
+			role: OrchRoleName;
+			label: string;
+			model?: { provider: string; id: string };
+			thinkingLevel?: ThinkingLevel;
+			at: number;
+	  }
 	| { type: "run_status"; id: string; status: LiveRunStatus; at: number }
 	| { type: "thinking"; id: string; at: number }
 	| { type: "tool"; id: string; line: string; at: number }
@@ -48,7 +62,72 @@ export type SubagentPanelEvent =
 type SubagentPanelEventListener = (event: SubagentPanelEvent) => void;
 
 const subagentPanelListeners = new Set<SubagentPanelEventListener>();
+const trackedInstanceWorkers = new Map<string, InstanceWorkerInfo>();
 let subagentRunCounter = 0;
+
+function syncInstanceWorkerFromPanelEvent(event: SubagentPanelEvent): void {
+	switch (event.type) {
+		case "run_start": {
+			const cleanLabel = sanitizePanelSingleLine(event.label) || event.role;
+			const worker: InstanceWorkerInfo = {
+				id: event.id,
+				role: event.role,
+				label: cleanLabel,
+				state: "working",
+				model: event.model,
+				thinkingLevel: event.thinkingLevel,
+				startedAt: event.at,
+			};
+			trackedInstanceWorkers.set(event.id, worker);
+			reportInstanceWorker(worker);
+			return;
+		}
+		case "run_status": {
+			const existing = trackedInstanceWorkers.get(event.id);
+			if (event.status === "running" || event.status === "waiting_reply") {
+				if (!existing) return;
+				const next: InstanceWorkerInfo = {
+					...existing,
+					state: event.status === "waiting_reply" ? "waiting" : "working",
+				};
+				trackedInstanceWorkers.set(event.id, next);
+				reportInstanceWorker(next);
+				return;
+			}
+			trackedInstanceWorkers.delete(event.id);
+			removeInstanceWorker(event.id);
+			return;
+		}
+		case "tool": {
+			const existing = trackedInstanceWorkers.get(event.id);
+			if (!existing) return;
+			const cleanLine = sanitizePanelSingleLine(event.line);
+			const next: InstanceWorkerInfo = {
+				...existing,
+				state: "working",
+				currentTool: cleanLine || existing.currentTool,
+			};
+			trackedInstanceWorkers.set(event.id, next);
+			reportInstanceWorker(next);
+			return;
+		}
+		case "thinking": {
+			const existing = trackedInstanceWorkers.get(event.id);
+			if (!existing || existing.state === "working") return;
+			const next: InstanceWorkerInfo = { ...existing, state: "working" };
+			trackedInstanceWorkers.set(event.id, next);
+			reportInstanceWorker(next);
+			return;
+		}
+		case "text":
+			return;
+	}
+}
+
+/** Clear cached worker mirror entries (call on session shutdown). */
+export function clearTrackedSubagentWorkers(): void {
+	trackedInstanceWorkers.clear();
+}
 
 /** Stable per-run id. Callers may pass their own id in to span multiple runner invocations (stall nudge). */
 export function nextOrchSubagentRunId(): string {
@@ -66,6 +145,11 @@ export function subscribeSubagentPanelEvents(listener: SubagentPanelEventListene
 
 /** Emit a panel event to every listener. Listener errors are swallowed so the panel can never break a sub-agent run. */
 export function emitSubagentPanelEvent(event: SubagentPanelEvent): void {
+	try {
+		syncInstanceWorkerFromPanelEvent(event);
+	} catch {
+		// Instance status reporting must not break sub-agent execution.
+	}
 	for (const listener of [...subagentPanelListeners]) {
 		try {
 			listener(event);

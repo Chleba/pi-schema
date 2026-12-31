@@ -96,8 +96,14 @@ export {
 } from "./extensions/index.ts";
 export {
 	abortInstance,
+	buildTmuxSyncCommands,
+	clearInstanceWorkers,
+	countActiveWorkers,
 	createSessionInstanceSource,
+	escapeTmuxFormatText,
 	focusTmuxPane,
+	formatTmuxPaneStatus,
+	formatTmuxRollupStatus,
 	formatToolActivity,
 	type InstanceActionResult,
 	type InstanceMode,
@@ -108,6 +114,8 @@ export {
 	type InstanceReporterSource,
 	type InstanceState,
 	type InstanceTmuxInfo,
+	type InstanceWorkerInfo,
+	type InstanceWorkerState,
 	isInsideTmux,
 	isProcessAlive,
 	killInstance,
@@ -118,10 +126,13 @@ export {
 	parseInstanceRecord,
 	queryAllTmuxPanes,
 	removeInstanceRecord,
+	removeInstanceWorker,
+	reportInstanceWorker,
 	resolveCurrentTmuxInfo,
 	sendTmuxPrompt,
 	spawnTmuxInstance,
 	summarizePromptTask,
+	syncTmuxInstanceOptions,
 	writeInstanceRecord,
 } from "./instance-registry.ts";
 // Schema-inspired decision tracking

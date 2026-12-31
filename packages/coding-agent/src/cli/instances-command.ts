@@ -4,7 +4,12 @@
 
 import chalk from "chalk";
 import { APP_NAME, getInstancesDir } from "../config.ts";
-import { isInsideTmux, type LiveInstance, listLiveInstances } from "../core/instance-registry.ts";
+import {
+	isInsideTmux,
+	type LiveInstance,
+	listLiveInstances,
+	syncTmuxInstanceOptions,
+} from "../core/instance-registry.ts";
 import type { SettingsManager } from "../core/settings-manager.ts";
 import {
 	buildInstanceTreeRows,
@@ -22,6 +27,7 @@ export interface ParsedInstancesArgs {
 	help: boolean;
 	json: boolean;
 	plain: boolean;
+	syncTmux: boolean;
 	filter: InstanceStatusFilter;
 	groupMode?: InstanceGroupMode;
 	error?: string;
@@ -36,6 +42,7 @@ export function parseInstancesArgs(args: readonly string[]): ParsedInstancesArgs
 		help: false,
 		json: false,
 		plain: false,
+		syncTmux: false,
 		filter: "all",
 	};
 
@@ -47,6 +54,8 @@ export function parseInstancesArgs(args: readonly string[]): ParsedInstancesArgs
 			result.json = true;
 		} else if (arg === "--plain") {
 			result.plain = true;
+		} else if (arg === "--sync-tmux") {
+			result.syncTmux = true;
 		} else if (arg === "--active" || arg === "--running") {
 			result.filter = "active";
 		} else if (arg === "--blocked") {
@@ -84,6 +93,7 @@ ${chalk.bold("Options:")}
   --group <tmux|project>  Initial tree grouping (default: tmux when inside tmux)
   --plain                 Print a static tree to stdout instead of opening the TUI
   --json                  Print live instances as JSON and exit
+  --sync-tmux             Sync @pi_status/@pi_window_status/@pi_session_status into tmux and exit
   --help, -h              Show this help
 
 ${chalk.bold("Tmux popup example (~/.tmux.conf):")}
@@ -134,8 +144,24 @@ export function formatInstancesPlain(
 			if (row.group.workingCount > 0) counts.push(`${row.group.workingCount} working`);
 			if (row.group.blockedCount > 0) counts.push(`${row.group.blockedCount} blocked`);
 			if (row.group.errorCount > 0) counts.push(`${row.group.errorCount} error`);
+			if (row.group.workerCount > 0) {
+				counts.push(`${row.group.workerCount} worker${row.group.workerCount === 1 ? "" : "s"}`);
+			}
 			if (row.group.idleCount > 0) counts.push(`${row.group.idleCount} idle`);
 			lines.push(`${row.group.label} (${counts.join(", ")})`);
+			continue;
+		}
+
+		if (row.kind === "worker") {
+			const outer = row.parentIsLast ? "   " : "│  ";
+			const branch = row.isLast ? "└─" : "├─";
+			const state =
+				row.worker.state === "working" ? "● working" : row.worker.state === "waiting" ? "! waiting" : "○ idle";
+			const label = row.worker.label ?? `${row.worker.id} [${row.worker.role}]`;
+			const model = row.worker.model ? `  ${row.worker.model.provider}/${row.worker.model.id}` : "";
+			const tool = row.worker.currentTool ? `  ${row.worker.currentTool}` : "";
+			const elapsed = formatElapsedDuration(now - row.worker.startedAt);
+			lines.push(`  ${outer}${branch} ${label}  ${state}${model}  ${elapsed}${tool}`);
 			continue;
 		}
 
@@ -198,6 +224,11 @@ export async function runInstancesCommand(
 	}
 
 	const instancesDir = options.instancesDir ?? getInstancesDir();
+
+	if (parsed.syncTmux) {
+		syncTmuxInstanceOptions({ instancesDir });
+		return 0;
+	}
 
 	if (parsed.json) {
 		const instances = filterInstancesForJson(listLiveInstances({ instancesDir }), parsed.filter);
