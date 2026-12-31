@@ -15,19 +15,23 @@
 #   7. Symlinks all versioned config, prompts, themes, skills, and active extensions
 #      (pi-chleba-extensions + pi-orch-extension) into `$PI_CODING_AGENT_DIR` (`~/.pi/agent`),
 #      backing up any overwritten real files under `~/.pi/backups/<timestamp>/`.
-#   8. Installs/reconciles npm extension packages declared in `settings.json`.
-#   9. Verifies `pi --version` and checks PATH / shadowing binaries.
+#   8. Symlinks versioned tmux config (`pi-config/tmux/{tmux.conf,env.sh}`) into
+#      `~/.config/tmux/`, installs TPM + tmux plugins (`dracula/tmux`, `tmux-resurrect`,
+#      `tmux-continuum`), and reloads running tmux if active.
+#   9. Installs/reconciles npm extension packages declared in `settings.json`.
+#  10. Verifies `pi --version`, companion CLI tools (`tmux`, `rg`, `fd`, `git`), and PATH.
 #
 # auth.json is NEVER read, copied, or printed by this script.
 #
 # Options:
-#   --config-only     Only link ~/.pi/agent config/extensions and reconcile npm packages
+#   --config-only     Only link ~/.pi/agent + ~/.config/tmux config and reconcile npm packages
 #   --bin-dir <dir>   Where to install the `pi` symlink (default: ~/.local/bin)
-#   --offline         Build offline (`npm run build:offline`) and skip npm package updates
+#   --offline         Build offline (`npm run build:offline`) and skip npm/TPM network updates
 #   --skip-npm        Skip `npm ci --ignore-scripts` (reuse existing node_modules)
 #   --skip-build      Skip `npm run build` (reuse existing dist/)
 #   --skip-daemon     Skip building the optional Rust pi-env daemon
 #   --skip-packages   Skip `pi update --extensions`
+#   --skip-tmux       Skip linking ~/.config/tmux config and installing TPM plugins
 #   -h, --help        Show this help
 
 set -euo pipefail
@@ -35,6 +39,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="${PI_BIN_DIR:-$HOME/.local/bin}"
 AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+TMUX_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/tmux"
 
 CONFIG_ONLY=0
 OFFLINE=0
@@ -42,9 +47,10 @@ SKIP_NPM=0
 SKIP_BUILD=0
 SKIP_DAEMON=0
 SKIP_PACKAGES=0
+SKIP_TMUX=0
 
 usage() {
-	sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+	sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -79,6 +85,10 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--skip-packages)
 			SKIP_PACKAGES=1
+			shift
+			;;
+		--skip-tmux)
+			SKIP_TMUX=1
 			shift
 			;;
 		-h|--help)
@@ -125,19 +135,21 @@ LINKED=()
 SKIPPED=()
 BACKED_UP=()
 
-rel_to_agent() {
+rel_to_backup_label() {
 	local p="$1"
 	if [[ "$p" == "$AGENT_DIR"/* ]]; then
 		printf '%s\n' "${p#"$AGENT_DIR"/}"
+	elif [[ "$p" == "$HOME"/* ]]; then
+		printf 'home/%s\n' "${p#"$HOME"/}"
 	else
-		printf '%s\n' "$p"
+		printf '%s\n' "${p#/}"
 	fi
 }
 
 backup_item() {
 	local dst="$1"
 	local rel bp
-	rel="$(rel_to_agent "$dst")"
+	rel="$(rel_to_backup_label "$dst")"
 	bp="${BACKUP_ROOT}/${rel}"
 	mkdir -p "$(dirname "$bp")"
 	mv "$dst" "$bp"
@@ -167,12 +179,12 @@ link_into_agent() {
 		cur="$(canon_path "$dst" 2>/dev/null || true)"
 		target_canon="$(canon_path "$src")"
 		if [[ "$cur" == "$target_canon" ]]; then
-			SKIPPED+=("$(rel_to_agent "$dst")")
+			SKIPPED+=("$(rel_to_backup_label "$dst")")
 			return
 		fi
 		rm "$dst"
 		ln -s "$rel_target" "$dst"
-		LINKED+=("$(rel_to_agent "$dst")")
+		LINKED+=("$(rel_to_backup_label "$dst")")
 		return
 	fi
 
@@ -180,7 +192,7 @@ link_into_agent() {
 		backup_item "$dst"
 	fi
 	ln -s "$rel_target" "$dst"
-	LINKED+=("$(rel_to_agent "$dst")")
+	LINKED+=("$(rel_to_backup_label "$dst")")
 }
 
 CLI_JS="$REPO_ROOT/packages/coding-agent/dist/cli.js"
@@ -331,7 +343,49 @@ if [[ ! -f "$AGENT_DIR/auth.json" ]]; then
 	echo "  copy it from another machine (or pass PI_CONFIG_TARBALL=...), or run 'pi' and '/login chd-gateway'." >&2
 fi
 
-# --- 8. Reconcile/install npm extension packages declared in settings.json ---
+# --- 8. Link tmux configuration & bootstrap TPM plugins ---
+if [[ "$SKIP_TMUX" -eq 0 && -d "$REPO_ROOT/pi-config/tmux" ]]; then
+	log "Linking tmux configuration into $TMUX_CONFIG_DIR"
+	chmod +x "$REPO_ROOT/pi-config/tmux/env.sh"
+	link_into_agent "$REPO_ROOT/pi-config/tmux/tmux.conf" "$TMUX_CONFIG_DIR/tmux.conf"
+	link_into_agent "$REPO_ROOT/pi-config/tmux/env.sh"    "$TMUX_CONFIG_DIR/env.sh"
+
+	if command -v tmux >/dev/null 2>&1; then
+		TPM_DIR="$TMUX_CONFIG_DIR/plugins/tpm"
+		if [[ "$OFFLINE" -eq 0 ]]; then
+			if [[ ! -d "$TPM_DIR" ]]; then
+				if command -v git >/dev/null 2>&1; then
+					log "Installing TPM (tmux plugin manager) into $TPM_DIR"
+					mkdir -p "$(dirname "$TPM_DIR")"
+					if ! git clone --depth 1 https://github.com/tmux-plugins/tpm "$TPM_DIR"; then
+						warn "Failed to clone TPM (non-fatal). Install manually: git clone https://github.com/tmux-plugins/tpm $TPM_DIR"
+					fi
+				else
+					warn "git not found — cannot clone TPM into $TPM_DIR."
+				fi
+			fi
+			if [[ -x "$TPM_DIR/bin/install_plugins" ]]; then
+				log "Installing/updating tmux plugins via TPM"
+				if ! TMUX_PLUGIN_MANAGER_PATH="$TMUX_CONFIG_DIR/plugins/" "$TPM_DIR/bin/install_plugins"; then
+					warn "TPM plugin install failed (non-fatal). Press Prefix + I inside tmux to install plugins."
+				fi
+			fi
+		fi
+
+		if tmux list-sessions >/dev/null 2>&1; then
+			log "Reloading active tmux server configuration"
+			if ! tmux source-file "$TMUX_CONFIG_DIR/tmux.conf"; then
+				warn "Failed to reload running tmux config (non-fatal). Press Prefix + r inside tmux."
+			fi
+		fi
+	else
+		warn "tmux is not installed — config was linked to $TMUX_CONFIG_DIR; install tmux (3.2+) for sessions and 'pi instances' popups."
+	fi
+elif [[ "$SKIP_TMUX" -eq 1 ]]; then
+	log "Skipping tmux configuration (--skip-tmux)"
+fi
+
+# --- 9. Reconcile/install npm extension packages declared in settings.json ---
 PI_CMD=""
 if [[ -x "$BIN_DIR/pi" ]]; then
 	PI_CMD="$BIN_DIR/pi"
@@ -352,10 +406,20 @@ if [[ "$OFFLINE" -eq 0 && "$SKIP_PACKAGES" -eq 0 ]]; then
 	fi
 fi
 
-# --- 9. Summary & verification ---
+# --- 10. Summary & verification ---
+MISSING_TOOLS=()
+for tool in git tmux rg fd; do
+	if ! command -v "$tool" >/dev/null 2>&1; then
+		MISSING_TOOLS+=("$tool")
+	fi
+done
+
 echo
 echo "=== pi-chleba install summary ==="
 echo "agent dir: $AGENT_DIR"
+if [[ "$SKIP_TMUX" -eq 0 ]]; then
+	echo "tmux dir:  $TMUX_CONFIG_DIR"
+fi
 if [[ ${#BACKED_UP[@]} -gt 0 ]]; then
 	echo "backed up (${#BACKED_UP[@]}) -> $BACKUP_ROOT:"
 	printf '  %s\n' "${BACKED_UP[@]}"
@@ -367,6 +431,11 @@ fi
 if [[ ${#SKIPPED[@]} -gt 0 ]]; then
 	echo "already linked, skipped (${#SKIPPED[@]}):"
 	printf '  %s\n' "${SKIPPED[@]}"
+fi
+
+if [[ ${#MISSING_TOOLS[@]} -gt 0 ]]; then
+	warn "Recommended companion tools not found on PATH: ${MISSING_TOOLS[*]}"
+	echo "  Install them with your system package manager (e.g. pacman/apt/brew) for full tmux + pi search support." >&2
 fi
 
 if [[ "$CONFIG_ONLY" -eq 0 ]]; then
@@ -396,4 +465,5 @@ echo
 echo "Next steps on a fresh machine:"
 echo "  1. Restore $AGENT_DIR/auth.json OR run 'pi' and execute '/login chd-gateway'"
 echo "  2. Run 'pi --list-models' to verify gateway/backend models"
-echo "  3. Inside pi, run '/help' to inspect all commands, schema decisions, and agents"
+echo "  3. Inside tmux: Prefix (Ctrl+s) + P opens 'pi instances', Prefix + A opens active/blocked instances"
+echo "  4. Inside pi: run '/instances' or '/help' to inspect commands, schema decisions, and agents"

@@ -20,6 +20,8 @@ maintains those links.
 | `themes/omarchy-system.json` | `themes/omarchy-system.json` |
 | `skills/` (whole dir) | `skills` |
 | `extensions-disabled/` (whole dir) | `extensions-disabled` |
+| `tmux/tmux.conf` | `~/.config/tmux/tmux.conf` |
+| `tmux/env.sh` | `~/.config/tmux/env.sh` |
 
 `skills/` holds 16 skill dirs plus the 3 top-level files (`AGENT_WORKFLOW.md`,
 `PROJECT_BOOTSTRAP.md`, `README.md`). Two of the skill dirs (`diagnose-crash`,
@@ -55,8 +57,11 @@ Active extensions are versioned elsewhere in the repo and symlinked into
 From the repo root, run the full one-command installer — it installs npm
 dependencies, builds all workspace packages (plus the optional Rust `pi-env`
 daemon if `cargo` is installed), links `~/.local/bin/pi`, symlinks all config,
-prompts, themes, skills, and extensions into `~/.pi/agent/`, and installs the
-npm packages declared in `settings.json`:
+prompts, themes, skills, and extensions into `~/.pi/agent/`, links
+`~/.config/tmux/{tmux.conf,env.sh}`, bootstraps TPM + tmux plugins
+(`dracula/tmux`, `tmux-resurrect`, `tmux-continuum`), checks companion CLI
+tools (`git`, `tmux`, `rg`, `fd`), and installs the npm packages declared in
+`settings.json`:
 
 ```bash
 git clone git@github.com:Chleba/pi.git pi-chleba
@@ -64,11 +69,20 @@ cd pi-chleba
 ./install.sh
 ```
 
-To link only `~/.pi/agent` config/extensions without rebuilding `pi`, run:
+To link only `~/.pi/agent` and `~/.config/tmux` config/extensions without rebuilding `pi`, run:
 
 ```bash
 ./install.sh --config-only
 ```
+
+Pass `--skip-tmux` to leave `~/.config/tmux/` untouched.
+
+### Tmux keybindings (`tmux/tmux.conf`)
+
+- `Ctrl+s` — prefix (`Prefix + r` reloads config)
+- `Prefix + P` — opens `pi instances` popup (live tree of all running `pi` instances across tmux sessions)
+- `Prefix + A` — opens `pi instances --active` popup (only working/blocked `pi` instances)
+- `Prefix + h/j/k/l` — vim pane navigation; vi copy-mode (`v` select, `y` yank to clipboard)
 
 Then restore `~/.pi/agent/auth.json` manually — copy it from an existing
 machine (or pass `PI_CONFIG_TARBALL=/path/to/pi-config.tar.gz`), or run `pi`
