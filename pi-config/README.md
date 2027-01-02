@@ -23,12 +23,12 @@ maintains those links.
 | `tmux/tmux.conf` | `~/.config/tmux/tmux.conf` |
 | `tmux/env.sh` | `~/.config/tmux/env.sh` |
 
-`skills/` holds 16 skill dirs plus the 3 top-level files (`AGENT_WORKFLOW.md`,
-`PROJECT_BOOTSTRAP.md`, `README.md`). Two of the skill dirs (`diagnose-crash`,
-`omarchy`) are symlinks into `/usr/share/omarchy/...` — distro-provided skills,
-kept as symlinks rather than duplicated. They point into
-`/usr/share/omarchy/default/agents/skills/`, so both entries require Omarchy
-installed at that path; on non-Omarchy machines those two entries are simply
+`skills/` holds the project skill dirs plus the 3 top-level files (`AGENT_WORKFLOW.md`,
+`PROJECT_BOOTSTRAP.md`, `README.md`). The `omarchy*` skill entries (`omarchy`,
+`omarchy-contribute`, `omarchy-diagnose-crash`, `omarchy-make-app`,
+`omarchy-make-game`, `omarchy-make-plugin`, `omarchy-make-theme`) are symlinks
+into `/usr/share/omarchy/default/agents/skills/` — distro-provided skills kept
+as symlinks rather than duplicated, so on non-Omarchy machines they are simply
 absent.
 
 `extensions-disabled/` holds parked extensions: `vllm.ts` lives only here;

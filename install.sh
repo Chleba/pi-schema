@@ -331,11 +331,12 @@ shopt -u nullglob
 
 link_into_agent "$REPO_ROOT/pi-orch-extension" "$AGENT_DIR/extensions/orch"
 
-# Clean up retired legacy symlinks (replaced by model-profiles.ts + chd-gateway.ts)
+# Clean up retired legacy symlinks and distro default extensions that override our header/footer/tools
 rm -f "$AGENT_DIR/model-params.json" \
       "$AGENT_DIR/extensions/model-params.ts" \
       "$AGENT_DIR/extensions/sampling-params.ts" \
-      "$AGENT_DIR/extensions/chd-gw.ts"
+      "$AGENT_DIR/extensions/chd-gw.ts" \
+      "$AGENT_DIR/extensions/omarchy"
 
 if [[ ! -f "$AGENT_DIR/auth.json" ]]; then
 	warn "$AGENT_DIR/auth.json not found."
